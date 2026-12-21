@@ -395,6 +395,41 @@ func (s *Store) UpdateBalance(ctx context.Context, accountID string, delta decim
 	return s.exec(ctx, `UPDATE accounts SET balance=? WHERE id=?`, next, accountID)
 }
 
+// TransferBetweenAccounts moves a positive amount from the from account to the to account.
+func (s *Store) TransferBetweenAccounts(ctx context.Context, fromID, toID string, delta decimal.Decimal) error {
+	from, err := s.GetAccount(ctx, fromID)
+	if err != nil {
+		return err
+	}
+	to, err := s.GetAccount(ctx, toID)
+	if err != nil {
+		return err
+	}
+	if from.Currency != to.Currency {
+		return errors.New("transfer accounts must use the same currency")
+	}
+	if from.Type != domain.AccountAsset && from.Type != domain.AccountCash {
+		return errors.New("source account must be asset or cash")
+	}
+	if to.Type != domain.AccountAsset && to.Type != domain.AccountCash && to.Type != domain.AccountLiability {
+		return errors.New("target account must be asset, cash or liability")
+	}
+	fromBalance, err := decimal.NewFromString(from.Balance)
+	if err != nil {
+		return err
+	}
+	if delta.LessThanOrEqual(decimal.Zero) {
+		return errors.New("amount must be positive")
+	}
+	if fromBalance.LessThan(delta) {
+		return errors.New("insufficient funds")
+	}
+	if err := s.UpdateBalance(ctx, fromID, delta.Neg()); err != nil {
+		return err
+	}
+	return s.UpdateBalance(ctx, toID, delta)
+}
+
 func (s *Store) CreateUser(ctx context.Context, email, passwordHash, role string) (string, error) {
 	id := uuid.NewString()
 	err := s.exec(ctx, `INSERT INTO users(id,email,password_hash,role,created_at) VALUES (?,?,?,?,?)`,

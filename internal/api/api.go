@@ -83,6 +83,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/exchange-rates", s.createExchangeRate)
 		r.Get("/exchange-rates", s.listExchangeRates)
 		r.Get("/exchange-rates/convert", s.convertCurrency)
+		r.Post("/transfers", s.createTransfer)
 		r.Post("/attachments", s.uploadAttachment)
 		r.Get("/attachments", s.listAttachments)
 		r.Get("/attachments/{id}/download", s.downloadAttachment)
@@ -319,6 +320,40 @@ func cors(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) createTransfer(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		FromID      string `json:"from_id"`
+		ToID        string `json:"to_id"`
+		Amount      string `json:"amount"`
+		Currency    string `json:"currency"`
+		Description string `json:"description"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.FromID == "" || in.ToID == "" || in.Amount == "" || in.Currency == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("from_id, to_id, amount and currency are required"))
+		return
+	}
+	amount, err := decimal.NewFromString(in.Amount)
+	if err != nil || amount.LessThanOrEqual(decimal.Zero) {
+		writeErr(w, http.StatusBadRequest, errors.New("amount must be a positive decimal"))
+		return
+	}
+	if err := s.store.TransferBetweenAccounts(r.Context(), in.FromID, in.ToID, amount); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	from, err := s.store.GetAccount(r.Context(), in.FromID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	to, err := s.store.GetAccount(r.Context(), in.ToID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"from": from, "to": to, "amount": amount.StringFixed(2), "currency": in.Currency, "description": in.Description})
 }
 
 func (s *Server) createExchangeRate(w http.ResponseWriter, r *http.Request) {
@@ -952,11 +987,39 @@ func (s *Server) piggyBankMove(w http.ResponseWriter, r *http.Request, deposit b
 		writeErr(w, http.StatusBadRequest, errors.New("amount must be a positive decimal"))
 		return
 	}
-	if !deposit {
-		delta = delta.Neg()
-	}
-	out, err := s.store.UpdatePiggyBankAmount(r.Context(), id, delta)
+	banks, err := s.store.ListPiggyBanks(r.Context())
 	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	var bank *domain.PiggyBank
+	for i := range banks {
+		if banks[i].ID == id {
+			bank = &banks[i]
+			break
+		}
+	}
+	if bank == nil {
+		writeErr(w, http.StatusNotFound, errors.New("piggy bank not found"))
+		return
+	}
+	// A piggy bank is a reservation inside its linked account. Deposits move
+	// funds from the account to the reservation; withdrawals release them back.
+	accountDelta := delta.Neg()
+	if !deposit {
+		accountDelta = delta
+	}
+	if err := s.store.UpdateBalance(r.Context(), bank.AccountID, accountDelta); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	signed := delta
+	if !deposit {
+		signed = delta.Neg()
+	}
+	out, err := s.store.UpdatePiggyBankAmount(r.Context(), id, signed)
+	if err != nil {
+		_ = s.store.UpdateBalance(r.Context(), bank.AccountID, accountDelta.Neg())
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}

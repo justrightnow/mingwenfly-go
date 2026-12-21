@@ -14,6 +14,7 @@ Base path: `/api/v1`
 - `GET /transactions/{id}`, `DELETE /transactions/{id}` (soft delete; reverses account balances)
 - `GET /transactions/deleted`, `POST /transactions/{id}/restore`
 - `POST /accounts/{id}/balance` — signed manual balance adjustment
++- `POST /transfers` — account-to-account transfer with insufficient-funds check
 - `POST /transactions/import` — import CSV rows; creates two balanced journal lines per row
 - `GET /transactions/export` — export journal lines as CSV
 - `POST /rules`, `GET /rules`, `PUT /rules/{id}`, `DELETE /rules/{id}`, `POST /rules/test`

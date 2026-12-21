@@ -14,6 +14,7 @@ import (
 
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
+	"github.com/shopspring/decimal"
 )
 
 func TestHealthz(t *testing.T) {
@@ -317,7 +318,15 @@ func TestPiggyBankAndAuditLog(t *testing.T) {
 	if deposited.Code != 200 || !strings.Contains(deposited.Body.String(), `"current_amount":"120.50"`) {
 		t.Fatalf("deposit: %d %s", deposited.Code, deposited.Body.String())
 	}
+	accountAfterDeposit, err := st.GetAccount(context.Background(), account.ID)
+	if err != nil || accountAfterDeposit.Balance != "-120.50" {
+		t.Fatalf("account balance after piggy deposit = %v %v", accountAfterDeposit, err)
+	}
 	withdrawn := request(t, s.Router(), http.MethodPost, "/api/v1/piggy-banks/"+bank.ID+"/withdraw", `{"amount":"20.50"}`)
+	accountAfterWithdraw, err := st.GetAccount(context.Background(), account.ID)
+	if err != nil || accountAfterWithdraw.Balance != "-100.00" {
+		t.Fatalf("account balance after piggy withdraw = %v %v", accountAfterWithdraw, err)
+	}
 	if withdrawn.Code != 200 || !strings.Contains(withdrawn.Body.String(), `"current_amount":"100.00"`) {
 		t.Fatalf("withdraw: %d %s", withdrawn.Code, withdrawn.Body.String())
 	}
@@ -560,5 +569,27 @@ func TestSoftDeleteRestoreAndRuleGroups(t *testing.T) {
 	groups := request(t, s.Router(), http.MethodGet, "/api/v1/rule-groups", "")
 	if !strings.Contains(groups.Body.String(), "groceries") {
 		t.Fatalf("rule groups: %s", groups.Body.String())
+	}
+}
+
+func TestTransferEndpoint(t *testing.T) {
+	s, st := newTestServer(t)
+	from := createTestAccount(t, st, "checking")
+	to := createTestAccount(t, st, "savings")
+	if err := st.UpdateBalance(context.Background(), from.ID, decimal.NewFromInt(200)); err != nil {
+		t.Fatal(err)
+	}
+	w := request(t, s.Router(), http.MethodPost, "/api/v1/transfers", `{"from_id":"`+from.ID+`","to_id":"`+to.ID+`","amount":"25.00","currency":"CNY"}`)
+	if w.Code != 201 {
+		t.Fatalf("transfer: %d %s", w.Code, w.Body.String())
+	}
+	fromAfter, _ := st.GetAccount(context.Background(), from.ID)
+	toAfter, _ := st.GetAccount(context.Background(), to.ID)
+	if fromAfter.Balance != "175.00" || toAfter.Balance != "25.00" {
+		t.Fatalf("balances = %s / %s", fromAfter.Balance, toAfter.Balance)
+	}
+	overdraft := request(t, s.Router(), http.MethodPost, "/api/v1/transfers", `{"from_id":"`+from.ID+`","to_id":"`+to.ID+`","amount":"300.00","currency":"CNY"}`)
+	if overdraft.Code != 400 || !strings.Contains(overdraft.Body.String(), "insufficient funds") {
+		t.Fatalf("overdraft: %d %s", overdraft.Code, overdraft.Body.String())
 	}
 }

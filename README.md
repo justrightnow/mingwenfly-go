@@ -66,6 +66,17 @@ curl http://localhost:8080/api/v1/accounts
 | `WEBHOOK_SECRET` | empty | Value sent in `X-Webhook-Secret` header |
 | `UPLOAD_DIR` | `data/uploads` | Attachment storage directory |
 
+## Deployment
+
+Build the container and start it with Docker Compose:
+
+```bash
+make docker-up
+```
+
+A minimal Kubernetes manifest is in `k8s/deployment.yaml`. SQLite backup and
+restore helpers are available via `make backup` and `make restore FILE=...`.
+
 ## Roadmap
 
 1. Accounts, transactions, transfers, balances
