@@ -413,28 +413,62 @@ func (s *Store) GetTransaction(ctx context.Context, id string) (domain.Transacti
 	return tx, tagRows.Err()
 }
 
+func uniquePairLines(lines []domain.Transaction) []domain.Transaction {
+	seen := make(map[string]bool, len(lines)/2)
+	out := make([]domain.Transaction, 0, len(lines)/2)
+	for _, line := range lines {
+		key := line.PairKey()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, line)
+	}
+	return out
+}
+
 func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 	tx, err := s.GetTransaction(ctx, id)
 	if err != nil {
 		return err
 	}
-	var sourceDelta, targetDelta decimal.Decimal
-	switch tx.Type {
-	case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
-		sourceDelta, targetDelta = tx.Amount.Amount, tx.Amount.Amount.Neg()
-	case domain.TxDeposit, domain.TxOpening:
-		sourceDelta, targetDelta = tx.Amount.Amount.Neg(), tx.Amount.Amount
+	all, err := s.ListTransactions(ctx)
+	if err != nil {
+		return err
+	}
+	lines := make([]domain.Transaction, 0, 2)
+	for _, line := range all {
+		if line.GroupID == tx.GroupID {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return nil
 	}
 	deletedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	// A transaction group is one balanced movement made of two journal lines.
-	// Soft-delete the whole group and reverse balances once.
+	// Soft-delete the whole group (including all splits) and reverse each
+	// movement pair once.
 	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=?,updated_at=? WHERE group_id=? AND owner_id=? AND deleted_at IS NULL`, deletedAt, deletedAt, tx.GroupID, s.owner(ctx)); err != nil {
 		return err
 	}
-	if err := s.UpdateBalance(ctx, tx.SourceID, sourceDelta); err != nil {
-		return err
+	for _, line := range uniquePairLines(lines) {
+		var sourceDelta, targetDelta decimal.Decimal
+		switch line.Type {
+		case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
+			sourceDelta, targetDelta = line.Amount.Amount, line.Amount.Amount.Neg()
+		case domain.TxDeposit, domain.TxOpening:
+			sourceDelta, targetDelta = line.Amount.Amount.Neg(), line.Amount.Amount
+		default:
+			continue
+		}
+		if err := s.UpdateBalance(ctx, line.SourceID, sourceDelta); err != nil {
+			return err
+		}
+		if err := s.UpdateBalance(ctx, line.TargetID, targetDelta); err != nil {
+			return err
+		}
 	}
-	return s.UpdateBalance(ctx, tx.TargetID, targetDelta)
+	return nil
 }
 
 func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {
@@ -1138,21 +1172,41 @@ func (s *Store) RestoreTransaction(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	deleted, err := s.ListDeletedTransactions(ctx)
+	if err != nil {
+		return err
+	}
+	lines := make([]domain.Transaction, 0, 2)
+	for _, line := range deleted {
+		if line.GroupID == tx.GroupID {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
 	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=NULL,updated_at=? WHERE group_id=? AND owner_id=? AND deleted_at IS NOT NULL`, time.Now().UTC().Format(time.RFC3339Nano), tx.GroupID, s.owner(ctx)); err != nil {
 		return err
 	}
-	// Reapply the same balance deltas as transaction creation, once per group.
-	var sourceDelta, targetDelta decimal.Decimal
-	switch tx.Type {
-	case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
-		sourceDelta, targetDelta = tx.Amount.Amount.Neg(), tx.Amount.Amount
-	case domain.TxDeposit, domain.TxOpening:
-		sourceDelta, targetDelta = tx.Amount.Amount, tx.Amount.Amount.Neg()
+	// Reapply the same balance deltas as transaction creation, once per pair.
+	for _, line := range uniquePairLines(lines) {
+		var sourceDelta, targetDelta decimal.Decimal
+		switch line.Type {
+		case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
+			sourceDelta, targetDelta = line.Amount.Amount.Neg(), line.Amount.Amount
+		case domain.TxDeposit, domain.TxOpening:
+			sourceDelta, targetDelta = line.Amount.Amount, line.Amount.Amount.Neg()
+		default:
+			continue
+		}
+		if err := s.UpdateBalance(ctx, line.SourceID, sourceDelta); err != nil {
+			return err
+		}
+		if err := s.UpdateBalance(ctx, line.TargetID, targetDelta); err != nil {
+			return err
+		}
 	}
-	if err := s.UpdateBalance(ctx, tx.SourceID, sourceDelta); err != nil {
-		return err
-	}
-	return s.UpdateBalance(ctx, tx.TargetID, targetDelta)
+	return nil
 }
 
 func (s *Store) ListDeletedTransactions(ctx context.Context) ([]domain.Transaction, error) {

@@ -104,3 +104,19 @@ Failed  也解决一下，老收到失败告警邮件
 ```text
 补上中文readme
 ```
+
+### 7. 继续补齐交易拆分
+
+- 日期时间：2026-12-21
+- 所属会话存档：[Firefly III 兼容功能补齐](2026-12-21-firefly兼容功能补齐.md)
+- 任务类型：功能开发
+- 涉及模块：后端、存储、账本校验、报表、CSV、REST API
+- 是否涉及代码修改：是
+- 状态：已完成
+- 关键词/标签：Firefly III、批次 11、交易拆分
+- 关联 PR/Issue：https://github.com/firefly-iii/firefly-iii
+- 备注：实现 splits 创建、多对分录校验与余额回滚、按对统计
+
+```text
+继续
+```

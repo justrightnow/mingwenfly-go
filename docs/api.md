@@ -11,6 +11,7 @@ Base path: `/api/v1`
 - `POST /tags`, `GET /tags`, `GET /tags/{id}`, `PUT /tags/{id}`, `DELETE /tags/{id}`
 - `POST /budgets`, `GET /budgets`, `GET /budgets/{id}`, `PUT /budgets/{id}`, `DELETE /budgets/{id}` (list/detail include `spent`, `remaining`, `percent`, `over_budget`)
 - `POST /transactions`, `GET /transactions` (filters: `account_id`, `type`, `category_id`, `tag_id`, `date_from`, `date_to`, `limit`)
+- Transaction splits: pass `splits` (at least 2 entries) with `source_id`, `target_id`, `amount`, `currency`, `description`, `category_id`, `budget_id`, `notes`, `tag_ids`; each split creates a balanced journal pair in the same `group_id`
 - Transaction types: `withdrawal`, `deposit`, `transfer`, `opening_balance`, `reconciliation`. Amounts must be positive and source/target accounts must differ.
 - `GET /transactions/{id}` (includes `reconciled` and `links`), `PUT /transactions/{id}` (updates description, notes, date, category, budget, tags, cleared and reconciled across the whole group), `DELETE /transactions/{id}` (soft delete; reverses account balances)
 - `POST /transactions/{id}/reconcile` — set `reconciled`/`cleared` for the whole group (defaults to reconciled=true, cleared=true)
@@ -54,7 +55,7 @@ Base path: `/api/v1`
 - `POST /auth/totp/setup`, `POST /auth/totp/enable`
 - `GET /users`, `POST /users`, `PUT /users/{id}`, `DELETE /users/{id}` (admin only; `?delete_data=true` removes the user's finance data)
 
-Amounts are decimal strings to avoid floating-point errors. Each transaction request creates two journal lines and updates both account balances.
+Amounts are decimal strings to avoid floating-point errors. Each transaction request creates two journal lines per movement (one pair, or one pair per split) and updates the affected account balances.
 
 Authentication is enabled when `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` are
 configured. Send `Authorization: Bearer <token>` on API requests. During initial

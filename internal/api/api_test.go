@@ -1858,3 +1858,157 @@ func TestWebhookRedelivery(t *testing.T) {
 		t.Fatalf("deliveries: %s %v", w.Body.String(), err)
 	}
 }
+
+func TestTransactionSplits(t *testing.T) {
+	s, st := newTestServer(t)
+	wallet := createTestAccount(t, st, "wallet")
+	groceries := createTestAccount(t, st, "groceries")
+	dining := createTestAccount(t, st, "dining")
+
+	createCat := func(name string) domain.Category {
+		t.Helper()
+		w := request(t, s.Router(), http.MethodPost, "/api/v1/categories", `{"name":"`+name+`"}`)
+		if w.Code != 201 {
+			t.Fatalf("create category: %d %s", w.Code, w.Body.String())
+		}
+		var c domain.Category
+		if err := json.Unmarshal(w.Body.Bytes(), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	cat1 := createCat("Groceries")
+	cat2 := createCat("Dining")
+
+	createBudget := func(name, amount string) domain.BudgetLimit {
+		t.Helper()
+		body := `{"name":"` + name + `","amount":"` + amount + `","currency":"CNY","start_date":"2026-01-01T00:00:00Z","end_date":"2026-01-31T23:59:59Z"}`
+		w := request(t, s.Router(), http.MethodPost, "/api/v1/budgets", body)
+		if w.Code != 201 {
+			t.Fatalf("create budget: %d %s", w.Code, w.Body.String())
+		}
+		var b domain.BudgetLimit
+		if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	b1 := createBudget("Food", "50.00")
+	b2 := createBudget("Restaurants", "100.00")
+
+	body := `{"type":"withdrawal","source_id":"` + wallet.ID + `","currency":"CNY","date":"2026-01-15T10:00:00Z","description":"split purchase","splits":[` +
+		`{"target_id":"` + groceries.ID + `","amount":"60.00","category_id":"` + cat1.ID + `","budget_id":"` + b1.ID + `"},` +
+		`{"target_id":"` + dining.ID + `","amount":"40.00","category_id":"` + cat2.ID + `","budget_id":"` + b2.ID + `","description":"dinner"}]}`
+	w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body)
+	if w.Code != 201 {
+		t.Fatalf("create split tx: %d %s", w.Code, w.Body.String())
+	}
+	var lines []domain.Transaction
+	if err := json.Unmarshal(w.Body.Bytes(), &lines); err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 journal lines, got %d: %s", len(lines), w.Body.String())
+	}
+	groupID := lines[0].GroupID
+	for _, line := range lines {
+		if line.GroupID != groupID {
+			t.Fatalf("split lines must share group id")
+		}
+	}
+	walletAfter, _ := st.GetAccount(context.Background(), wallet.ID)
+	groceriesAfter, _ := st.GetAccount(context.Background(), groceries.ID)
+	diningAfter, _ := st.GetAccount(context.Background(), dining.ID)
+	if walletAfter.Balance != "-100.00" || groceriesAfter.Balance != "60.00" || diningAfter.Balance != "40.00" {
+		t.Fatalf("unexpected balances: wallet=%s groceries=%s dining=%s", walletAfter.Balance, groceriesAfter.Balance, diningAfter.Balance)
+	}
+
+	check := request(t, s.Router(), http.MethodGet, "/api/v1/ledger/check", "")
+	if check.Code != 200 || !strings.Contains(check.Body.String(), `"ok":true`) {
+		t.Fatalf("ledger check failed: %d %s", check.Code, check.Body.String())
+	}
+
+	// Reports and budgets count each split pair separately.
+	catReport := request(t, s.Router(), http.MethodGet, "/api/v1/reports/categories", "")
+	if catReport.Code != 200 || !strings.Contains(catReport.Body.String(), `"`+cat1.ID+`":"60.00"`) || !strings.Contains(catReport.Body.String(), `"`+cat2.ID+`":"40.00"`) {
+		t.Fatalf("category report: %s", catReport.Body.String())
+	}
+	summary := request(t, s.Router(), http.MethodGet, "/api/v1/reports/summary", "")
+	if summary.Code != 200 || !strings.Contains(summary.Body.String(), `"expense":"100.00"`) {
+		t.Fatalf("summary: %s", summary.Body.String())
+	}
+	budgets := request(t, s.Router(), http.MethodGet, "/api/v1/budgets", "")
+	if !strings.Contains(budgets.Body.String(), `"spent":"60.00"`) || !strings.Contains(budgets.Body.String(), `"spent":"40.00"`) || !strings.Contains(budgets.Body.String(), `"over_budget":true`) {
+		t.Fatalf("budget usage: %s", budgets.Body.String())
+	}
+
+	// Updating one split only changes its mirrored pair.
+	groceryLine := lines[0]
+	if groceryLine.CategoryID != cat1.ID {
+		for _, line := range lines {
+			if line.CategoryID == cat1.ID {
+				groceryLine = line
+				break
+			}
+		}
+	}
+	w = request(t, s.Router(), http.MethodPut, "/api/v1/transactions/"+groceryLine.ID, `{"description":"groceries updated","notes":"receipt"}`)
+	if w.Code != 200 {
+		t.Fatalf("update split: %d %s", w.Code, w.Body.String())
+	}
+	all, err := st.ListTransactions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := 0
+	for _, line := range all {
+		if line.GroupID != groupID {
+			continue
+		}
+		if line.CategoryID == cat1.ID {
+			if line.Description != "groceries updated" || line.Notes != "receipt" {
+				t.Fatalf("split pair not updated: %+v", line)
+			}
+			updated++
+		} else if line.Description != "dinner" {
+			t.Fatalf("other split should keep its description: %+v", line)
+		}
+	}
+	if updated != 2 {
+		t.Fatalf("expected 2 updated lines, got %d", updated)
+	}
+
+	// CSV export emits one row per split pair.
+	export := request(t, s.Router(), http.MethodGet, "/api/v1/transactions/export?date_from=2026-01-01&date_to=2026-01-31", "")
+	if export.Code != 200 {
+		t.Fatalf("export: %d %s", export.Code, export.Body.String())
+	}
+	exportRows := strings.Split(strings.TrimSpace(export.Body.String()), "\n")
+	if len(exportRows) != 3 {
+		t.Fatalf("expected header + 2 split rows, got %d: %s", len(exportRows), export.Body.String())
+	}
+
+	// Deleting reverses every split pair; restoring reapplies them.
+	if w := request(t, s.Router(), http.MethodDelete, "/api/v1/transactions/"+groceryLine.ID, ""); w.Code != 204 {
+		t.Fatalf("delete split group: %d %s", w.Code, w.Body.String())
+	}
+	walletAfter, _ = st.GetAccount(context.Background(), wallet.ID)
+	groceriesAfter, _ = st.GetAccount(context.Background(), groceries.ID)
+	diningAfter, _ = st.GetAccount(context.Background(), dining.ID)
+	if walletAfter.Balance != "0.00" || groceriesAfter.Balance != "0.00" || diningAfter.Balance != "0.00" {
+		t.Fatalf("delete did not reverse all splits: %s %s %s", walletAfter.Balance, groceriesAfter.Balance, diningAfter.Balance)
+	}
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions/"+groceryLine.ID+"/restore", ""); w.Code != 204 {
+		t.Fatalf("restore split group: %d %s", w.Code, w.Body.String())
+	}
+	walletAfter, _ = st.GetAccount(context.Background(), wallet.ID)
+	groceriesAfter, _ = st.GetAccount(context.Background(), groceries.ID)
+	diningAfter, _ = st.GetAccount(context.Background(), dining.ID)
+	if walletAfter.Balance != "-100.00" || groceriesAfter.Balance != "60.00" || diningAfter.Balance != "40.00" {
+		t.Fatalf("restore did not reapply all splits: %s %s %s", walletAfter.Balance, groceriesAfter.Balance, diningAfter.Balance)
+	}
+
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", `{"type":"withdrawal","source_id":"`+wallet.ID+`","target_id":"`+groceries.ID+`","amount":"10.00","currency":"CNY","splits":[{"target_id":"`+groceries.ID+`","amount":"10.00"}]}`); w.Code != 400 {
+		t.Fatalf("single split should be rejected: %d %s", w.Code, w.Body.String())
+	}
+}

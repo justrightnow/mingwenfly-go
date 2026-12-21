@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"time"
 )
 
@@ -162,6 +163,15 @@ type Transaction struct {
 	CreatedAt    time.Time         `json:"created_at"`
 	UpdatedAt    time.Time         `json:"updated_at,omitempty"`
 	Links        []TransactionLink `json:"links,omitempty"`
+}
+
+// PairKey identifies the two mirrored journal lines of one movement. Transaction
+// splits share a GroupID but have distinct PairKeys.
+func (t Transaction) PairKey() string {
+	return strings.Join([]string{
+		t.GroupID, string(t.Type), t.SourceID, t.TargetID,
+		t.Amount.Amount.String(), t.Amount.Currency, t.CategoryID, t.BudgetID, t.Description, t.Notes,
+	}, "\x00")
 }
 
 // TransactionLink relates two transactions (refund, related, duplicate, ...).

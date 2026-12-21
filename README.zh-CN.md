@@ -6,7 +6,7 @@
 
 一个使用 Go 重写的轻量级、自托管个人财务管理工具。设计理念参考 Firefly III，强调部署简单、API 优先与数据可迁移。
 
-> 当前状态：持续迭代中。已实现账户、交易、转账、余额、分类、标签、预算、CSV 导入导出、规则引擎、周期交易、报表、交易关联与对账、存钱罐、审计日志、认证、多用户隔离、Webhook、站内通知，以及 SQLite / PostgreSQL 存储。
+> 当前状态：持续迭代中。已实现账户、交易、转账、余额、分类、标签、预算、CSV 导入导出、规则引擎、周期交易、报表、交易关联、对账、交易拆分、存钱罐、审计日志、认证、多用户隔离、Webhook、站内通知，以及 SQLite / PostgreSQL 存储。
 
 ## 核心目标
 
@@ -90,6 +90,7 @@ curl http://localhost:8080/api/v1/accounts
 - 交易支持软删除、恢复与整组余额回滚。
 - 交易支持清账 / 对账状态（`cleared`、`reconciled`），可通过 `POST /api/v1/transactions/{id}/reconcile` 或 `PUT /api/v1/transactions/{id}` 更新整组交易。
 - 交易关联：`POST /api/v1/transaction-links` 可建立 `refund`、`related` 等关联关系。
+- 交易拆分：创建交易时传入 `splits` 数组（至少 2 项），同一交易组内每个拆分生成一对平衡分录，并分别更新余额、报表与预算统计。
 
 ### 2. 分类、标签与预算
 

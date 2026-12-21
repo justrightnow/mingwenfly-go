@@ -274,12 +274,11 @@ func Export(w io.Writer, txs []domain.Transaction) error {
 	}
 	seen := map[string]bool{}
 	for _, tx := range txs {
-		if tx.GroupID != "" {
-			if seen[tx.GroupID] {
-				continue
-			}
-			seen[tx.GroupID] = true
+		key := tx.PairKey()
+		if seen[key] {
+			continue
 		}
+		seen[key] = true
 		row := []string{
 			tx.Date.Format(time.RFC3339), string(tx.Type), tx.SourceID, tx.TargetID,
 			tx.Amount.String(), tx.Amount.Currency, tx.Description, tx.CategoryID,

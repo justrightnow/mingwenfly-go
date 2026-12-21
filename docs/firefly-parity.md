@@ -13,7 +13,7 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 - ✅ Additional Firefly account types (debt, loan, mortgage, credit card)
 - ✅ Reconciliation transaction type
 - ✅ Soft delete / restore with balance reversal (whole group)
-- ⬜ Transaction splits (multiple journals in one group)
+- ✅ Transaction splits (multiple balanced pairs in one group via `splits` array)
 - ✅ Transaction links (refund, related, etc.)
 - ✅ Reconciliation workflow / cleared vs reconciled state (`POST /transactions/{id}/reconcile`, `PUT /transactions/{id}`)
 

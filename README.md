@@ -6,7 +6,7 @@ A lightweight, self-hosted personal finance manager rewritten in Go. Inspired by
 
 [中文文档 / Chinese README](README.zh-CN.md)
 
-> Status: active rewrite. The current milestone implements accounts, transactions, transfers, balances, categories, tags, budgets, CSV import/export, rules, recurrences, reports, transaction links and reconciliation, piggy banks, an audit log, authentication, multi-user isolation, webhooks, notifications, and SQLite/PostgreSQL storage.
+> Status: active rewrite. The current milestone implements accounts, transactions, transfers, balances, categories, tags, budgets, CSV import/export, rules, recurrences, reports, transaction links, reconciliation, transaction splits, piggy banks, an audit log, authentication, multi-user isolation, webhooks, notifications, and SQLite/PostgreSQL storage.
 
 ## Goals
 

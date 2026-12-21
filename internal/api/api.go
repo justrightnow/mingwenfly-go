@@ -1117,10 +1117,10 @@ func computeBudgetUsage(b domain.BudgetLimit, txs []domain.Transaction, from, to
 		if tx.Date.Before(from) || tx.Date.After(to) {
 			continue
 		}
-		if seen[tx.GroupID] {
+		if seen[tx.PairKey()] {
 			continue
 		}
-		seen[tx.GroupID] = true
+		seen[tx.PairKey()] = true
 		spent = spent.Add(tx.Amount.Amount)
 		count++
 	}
@@ -1302,23 +1302,36 @@ func (s *Server) budgetReport(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type transactionSplitRequest struct {
+	SourceID    string   `json:"source_id"`
+	TargetID    string   `json:"target_id"`
+	Amount      string   `json:"amount"`
+	Currency    string   `json:"currency"`
+	Description string   `json:"description"`
+	CategoryID  string   `json:"category_id"`
+	BudgetID    string   `json:"budget_id"`
+	Notes       string   `json:"notes"`
+	TagIDs      []string `json:"tag_ids"`
+}
+
 type createTransactionRequest struct {
-	Type         domain.TransactionType `json:"type"`
-	SourceID     string                 `json:"source_id"`
-	TargetID     string                 `json:"target_id"`
-	Amount       string                 `json:"amount"`
-	Currency     string                 `json:"currency"`
-	Description  string                 `json:"description"`
-	Date         string                 `json:"date"`
-	CategoryID   string                 `json:"category_id"`
-	BudgetID     string                 `json:"budget_id"`
-	TagIDs       []string               `json:"tag_ids"`
-	ExternalID   string                 `json:"external_id"`
-	Notes        string                 `json:"notes"`
-	PiggyBankID  string                 `json:"piggy_bank_id"`
-	Cleared      bool                   `json:"cleared"`
-	Reconciled   bool                   `json:"reconciled"`
-	RecurrenceID string                 `json:"recurrence_id"`
+	Type         domain.TransactionType    `json:"type"`
+	SourceID     string                    `json:"source_id"`
+	TargetID     string                    `json:"target_id"`
+	Amount       string                    `json:"amount"`
+	Currency     string                    `json:"currency"`
+	Description  string                    `json:"description"`
+	Date         string                    `json:"date"`
+	CategoryID   string                    `json:"category_id"`
+	BudgetID     string                    `json:"budget_id"`
+	TagIDs       []string                  `json:"tag_ids"`
+	ExternalID   string                    `json:"external_id"`
+	Notes        string                    `json:"notes"`
+	PiggyBankID  string                    `json:"piggy_bank_id"`
+	Cleared      bool                      `json:"cleared"`
+	Reconciled   bool                      `json:"reconciled"`
+	RecurrenceID string                    `json:"recurrence_id"`
+	Splits       []transactionSplitRequest `json:"splits"`
 }
 
 type transactionInput struct {
@@ -1339,96 +1352,196 @@ type transactionResult struct {
 	GroupID      string
 }
 
+type splitSpec struct {
+	SourceID    string
+	TargetID    string
+	Amount      domain.Money
+	Description string
+	CategoryID  string
+	BudgetID    string
+	Notes       string
+	TagIDs      []string
+}
+
 // createTransactionInternal is shared by the API, CSV import, and recurrences
 // so every path applies the same validation, rules, and balance updates.
+// Requests with splits create one balanced journal pair per split inside a
+// single transaction group.
 func (s *Server) createTransactionInternal(ctx context.Context, in createTransactionRequest) (transactionResult, int, error) {
 	if !in.Type.Valid() {
 		return transactionResult{}, http.StatusBadRequest, errors.New("invalid transaction type")
 	}
-	money, err := domain.NewMoney(in.Amount, in.Currency)
-	if err != nil {
-		return transactionResult{}, http.StatusBadRequest, err
-	}
 	date := time.Now().UTC()
+	var err error
 	if in.Date != "" {
 		date, err = time.Parse(time.RFC3339, in.Date)
 		if err != nil {
 			return transactionResult{}, http.StatusBadRequest, fmt.Errorf("invalid date: %w", err)
 		}
 	}
-	src, err := s.store.GetAccount(ctx, in.SourceID)
-	if err != nil {
-		return transactionResult{}, http.StatusBadRequest, errors.New("source account not found")
+	if len(in.Splits) == 1 {
+		return transactionResult{}, http.StatusBadRequest, errors.New("splits must contain at least 2 entries")
 	}
-	target, err := s.store.GetAccount(ctx, in.TargetID)
-	if err != nil {
-		return transactionResult{}, http.StatusBadRequest, errors.New("target account not found")
-	}
-	if err := ledger.ValidateMovement(in.Type, src, target, money.Amount, money.Currency); err != nil {
-		return transactionResult{}, http.StatusBadRequest, err
+	specs := make([]splitSpec, 0, max(1, len(in.Splits)))
+	if len(in.Splits) >= 2 {
+		for i, sp := range in.Splits {
+			sourceID := strings.TrimSpace(sp.SourceID)
+			if sourceID == "" {
+				sourceID = in.SourceID
+			}
+			targetID := strings.TrimSpace(sp.TargetID)
+			if targetID == "" {
+				targetID = in.TargetID
+			}
+			amount := strings.TrimSpace(sp.Amount)
+			if amount == "" {
+				return transactionResult{}, http.StatusBadRequest, fmt.Errorf("split %d: amount is required", i+1)
+			}
+			currency := sp.Currency
+			if currency == "" {
+				currency = in.Currency
+			}
+			money, err := domain.NewMoney(amount, currency)
+			if err != nil {
+				return transactionResult{}, http.StatusBadRequest, fmt.Errorf("split %d: %w", i+1, err)
+			}
+			description := sp.Description
+			if description == "" {
+				description = in.Description
+			}
+			categoryID := sp.CategoryID
+			if categoryID == "" {
+				categoryID = in.CategoryID
+			}
+			budgetID := sp.BudgetID
+			if budgetID == "" {
+				budgetID = in.BudgetID
+			}
+			notes := sp.Notes
+			if notes == "" {
+				notes = in.Notes
+			}
+			tagIDs := sp.TagIDs
+			if tagIDs == nil {
+				tagIDs = in.TagIDs
+			}
+			specs = append(specs, splitSpec{
+				SourceID: sourceID, TargetID: targetID, Amount: money,
+				Description: description, CategoryID: categoryID, BudgetID: budgetID,
+				Notes: notes, TagIDs: tagIDs,
+			})
+		}
+	} else {
+		money, err := domain.NewMoney(in.Amount, in.Currency)
+		if err != nil {
+			return transactionResult{}, http.StatusBadRequest, err
+		}
+		specs = append(specs, splitSpec{
+			SourceID: in.SourceID, TargetID: in.TargetID, Amount: money,
+			Description: in.Description, CategoryID: in.CategoryID, BudgetID: in.BudgetID,
+			Notes: in.Notes, TagIDs: in.TagIDs,
+		})
 	}
 
 	groupID := uuid.NewString()
 	now := time.Now().UTC()
-	left := domain.Transaction{
-		ID: uuid.NewString(), GroupID: groupID, Type: in.Type, SourceID: in.SourceID, TargetID: in.TargetID,
-		Amount: money, Description: in.Description, Date: date, CategoryID: in.CategoryID,
-		BudgetID: in.BudgetID, TagIDs: in.TagIDs, ExternalID: in.ExternalID, Notes: in.Notes,
-		PiggyBankID: in.PiggyBankID, Cleared: in.Cleared, Reconciled: in.Reconciled, RecurrenceID: in.RecurrenceID, CreatedAt: now,
-	}
 	ruleList, _ := s.activeRules(ctx)
-	left = rules.Apply(left, ruleList)
-	right := left
-	right.ID = uuid.NewString()
-	right.TagIDs = append([]string(nil), left.TagIDs...)
+	lines := make([]domain.Transaction, 0, len(specs)*2)
+	deltas := make(map[string]decimal.Decimal, len(specs)*2)
+	budgetIDs := make(map[string]bool)
+	total := decimal.Zero
+	for i, sp := range specs {
+		src, err := s.store.GetAccount(ctx, sp.SourceID)
+		if err != nil {
+			return transactionResult{}, http.StatusBadRequest, errors.New("source account not found")
+		}
+		target, err := s.store.GetAccount(ctx, sp.TargetID)
+		if err != nil {
+			return transactionResult{}, http.StatusBadRequest, errors.New("target account not found")
+		}
+		if err := ledger.ValidateMovement(in.Type, src, target, sp.Amount.Amount, sp.Amount.Currency); err != nil {
+			if len(specs) > 1 {
+				return transactionResult{}, http.StatusBadRequest, fmt.Errorf("split %d: %w", i+1, err)
+			}
+			return transactionResult{}, http.StatusBadRequest, err
+		}
+		left := domain.Transaction{
+			ID: uuid.NewString(), GroupID: groupID, Type: in.Type, SourceID: sp.SourceID, TargetID: sp.TargetID,
+			Amount: sp.Amount, Description: sp.Description, Date: date, CategoryID: sp.CategoryID,
+			BudgetID: sp.BudgetID, TagIDs: sp.TagIDs, ExternalID: in.ExternalID, Notes: sp.Notes,
+			PiggyBankID: in.PiggyBankID, Cleared: in.Cleared, Reconciled: in.Reconciled, RecurrenceID: in.RecurrenceID, CreatedAt: now,
+		}
+		left = rules.Apply(left, ruleList)
+		right := left
+		right.ID = uuid.NewString()
+		right.TagIDs = append([]string(nil), left.TagIDs...)
+		lines = append(lines, left, right)
 
-	var sourceDelta, targetDelta decimal.Decimal
-	switch in.Type {
-	case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
-		sourceDelta = money.Amount.Neg()
-		targetDelta = money.Amount
-	case domain.TxDeposit, domain.TxOpening:
-		sourceDelta = money.Amount
-		targetDelta = money.Amount.Neg()
+		var sourceDelta, targetDelta decimal.Decimal
+		switch in.Type {
+		case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
+			sourceDelta = sp.Amount.Amount.Neg()
+			targetDelta = sp.Amount.Amount
+		case domain.TxDeposit, domain.TxOpening:
+			sourceDelta = sp.Amount.Amount
+			targetDelta = sp.Amount.Amount.Neg()
+		}
+		deltas[sp.SourceID] = deltas[sp.SourceID].Add(sourceDelta)
+		deltas[sp.TargetID] = deltas[sp.TargetID].Add(targetDelta)
+		total = total.Add(sp.Amount.Amount)
+		if left.Type == domain.TxWithdrawal && left.BudgetID != "" {
+			budgetIDs[left.BudgetID] = true
+		}
 	}
 
-	if err := s.store.CreateTransactions(ctx, []domain.Transaction{left, right}); err != nil {
+	if err := s.store.CreateTransactions(ctx, lines); err != nil {
 		return transactionResult{}, http.StatusInternalServerError, err
 	}
-	if err := s.store.UpdateBalance(ctx, in.SourceID, sourceDelta); err != nil {
-		return transactionResult{}, http.StatusInternalServerError, err
+	for accountID, delta := range deltas {
+		if err := s.store.UpdateBalance(ctx, accountID, delta); err != nil {
+			return transactionResult{}, http.StatusInternalServerError, err
+		}
 	}
-	if err := s.store.UpdateBalance(ctx, in.TargetID, targetDelta); err != nil {
-		return transactionResult{}, http.StatusInternalServerError, err
+
+	first := lines[0]
+	eventAmount := first.Amount.String()
+	if len(specs) > 1 {
+		eventAmount = total.StringFixed(2)
 	}
 	s.dispatchEvent(ctx, "transaction.created", map[string]any{
 		"group_id":    groupID,
-		"type":        string(left.Type),
-		"source_id":   left.SourceID,
-		"target_id":   left.TargetID,
-		"amount":      left.Amount.String(),
-		"currency":    left.Amount.Currency,
-		"description": left.Description,
-		"date":        left.Date.Format(time.RFC3339),
-		"category_id": left.CategoryID,
-		"budget_id":   left.BudgetID,
+		"type":        string(first.Type),
+		"source_id":   first.SourceID,
+		"target_id":   first.TargetID,
+		"amount":      eventAmount,
+		"currency":    first.Amount.Currency,
+		"description": first.Description,
+		"date":        first.Date.Format(time.RFC3339),
+		"category_id": first.CategoryID,
+		"budget_id":   first.BudgetID,
+		"splits":      len(specs),
 	})
-	if left.Type == domain.TxWithdrawal && left.BudgetID != "" {
-		if budget, err := s.store.GetBudget(ctx, left.BudgetID); err == nil {
-			if txs, err := s.store.ListTransactions(ctx); err == nil {
-				usage := computeBudgetUsage(budget, txs, budget.StartDate, budget.EndDate)
-				if usage.OverBudget {
-					message := fmt.Sprintf("Budget %q spent %s of %s (%.1f%%)", budget.Name, usage.Spent, budget.Amount, usage.Percent)
-					s.createNotification(ctx, "Budget exceeded: "+budget.Name, message, "warning")
-					s.dispatchEvent(ctx, "budget.over_budget", map[string]any{
-						"budget_id": budget.ID, "name": budget.Name, "amount": budget.Amount,
-						"spent": usage.Spent, "remaining": usage.Remaining, "percent": usage.Percent,
-					})
+	if len(budgetIDs) > 0 {
+		if txs, err := s.store.ListTransactions(ctx); err == nil {
+			for budgetID := range budgetIDs {
+				budget, err := s.store.GetBudget(ctx, budgetID)
+				if err != nil {
+					continue
 				}
+				usage := computeBudgetUsage(budget, txs, budget.StartDate, budget.EndDate)
+				if !usage.OverBudget {
+					continue
+				}
+				message := fmt.Sprintf("Budget %q spent %s of %s (%.1f%%)", budget.Name, usage.Spent, budget.Amount, usage.Percent)
+				s.createNotification(ctx, "Budget exceeded: "+budget.Name, message, "warning")
+				s.dispatchEvent(ctx, "budget.over_budget", map[string]any{
+					"budget_id": budget.ID, "name": budget.Name, "amount": budget.Amount,
+					"spent": usage.Spent, "remaining": usage.Remaining, "percent": usage.Percent,
+				})
 			}
 		}
 	}
-	return transactionResult{Transactions: []domain.Transaction{left, right}, GroupID: groupID}, http.StatusCreated, nil
+	return transactionResult{Transactions: lines, GroupID: groupID}, http.StatusCreated, nil
 }
 
 func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
@@ -1600,6 +1713,7 @@ func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
+	oldPairKey := tx.PairKey()
 	var in transactionUpdateRequest
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -1634,8 +1748,10 @@ func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	// Update the selected movement pair (both mirrored lines). Other splits in
+	// the same group keep their own metadata.
 	for _, line := range all {
-		if line.GroupID != tx.GroupID {
+		if line.GroupID != tx.GroupID || line.PairKey() != oldPairKey {
 			continue
 		}
 		line.Description, line.CategoryID, line.BudgetID = tx.Description, tx.CategoryID, tx.BudgetID
@@ -1908,13 +2024,13 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 			netWorth = netWorth.Add(balance)
 		}
 	}
-	// Count journal lines once per transaction group.
+	// Count each movement pair once; splits within a group are distinct pairs.
 	seen := make(map[string]bool, len(txs)/2)
 	for _, tx := range txs {
-		if seen[tx.GroupID] {
+		if seen[tx.PairKey()] {
 			continue
 		}
-		seen[tx.GroupID] = true
+		seen[tx.PairKey()] = true
 		switch tx.Type {
 		case domain.TxDeposit:
 			income = income.Add(tx.Amount.Amount)
@@ -1987,10 +2103,10 @@ func categoryTotals(txs []domain.Transaction, typ domain.TransactionType) map[st
 	out := make(map[string]decimal.Decimal)
 	seen := make(map[string]bool, len(txs)/2)
 	for _, tx := range txs {
-		if tx.Type != typ || tx.CategoryID == "" || seen[tx.GroupID] {
+		if tx.Type != typ || tx.CategoryID == "" || seen[tx.PairKey()] {
 			continue
 		}
-		seen[tx.GroupID] = true
+		seen[tx.PairKey()] = true
 		out[tx.CategoryID] = out[tx.CategoryID].Add(tx.Amount.Amount)
 	}
 	return out
@@ -2047,10 +2163,10 @@ func (s *Server) accountReport(w http.ResponseWriter, r *http.Request) {
 	outflow := map[string]decimal.Decimal{}
 	seen := map[string]bool{}
 	for _, tx := range txs {
-		if seen[tx.GroupID] {
+		if seen[tx.PairKey()] {
 			continue
 		}
-		seen[tx.GroupID] = true
+		seen[tx.PairKey()] = true
 		sourceDelta, targetDelta, ok := ledger.Deltas(tx.Type, tx.Amount.Amount)
 		if !ok {
 			continue
@@ -2109,10 +2225,10 @@ func (s *Server) tagReport(w http.ResponseWriter, r *http.Request) {
 	expense := map[string]decimal.Decimal{}
 	seen := map[string]bool{}
 	for _, tx := range txs {
-		if seen[tx.GroupID] {
+		if seen[tx.PairKey()] {
 			continue
 		}
-		seen[tx.GroupID] = true
+		seen[tx.PairKey()] = true
 		for _, tagID := range tx.TagIDs {
 			switch tx.Type {
 			case domain.TxDeposit:
@@ -2192,10 +2308,10 @@ func (s *Server) netWorthReport(w http.ResponseWriter, r *http.Request) {
 	movements := make([]movement, 0, len(txs)/2)
 	seen := map[string]bool{}
 	for _, tx := range txs {
-		if seen[tx.GroupID] {
+		if seen[tx.PairKey()] {
 			continue
 		}
-		seen[tx.GroupID] = true
+		seen[tx.PairKey()] = true
 		sourceDelta, targetDelta, ok := ledger.Deltas(tx.Type, tx.Amount.Amount)
 		if !ok {
 			continue
@@ -2342,10 +2458,10 @@ func (s *Server) monthlyReport(w http.ResponseWriter, r *http.Request) {
 	byMonth := make(map[string]*totals)
 	seen := make(map[string]bool, len(txs)/2)
 	for _, tx := range txs {
-		if seen[tx.GroupID] {
+		if seen[tx.PairKey()] {
 			continue
 		}
-		seen[tx.GroupID] = true
+		seen[tx.PairKey()] = true
 		month := tx.Date.UTC().Format("2006-01")
 		t, ok := byMonth[month]
 		if !ok {
@@ -2455,12 +2571,12 @@ func (s *Server) importTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 	seenFingerprints := map[string]bool{}
 	existingExternalIDs := map[string]bool{}
-	seenGroups := map[string]bool{}
+	seenPairs := map[string]bool{}
 	for _, tx := range existing {
-		if seenGroups[tx.GroupID] {
+		if seenPairs[tx.PairKey()] {
 			continue
 		}
-		seenGroups[tx.GroupID] = true
+		seenPairs[tx.PairKey()] = true
 		seenFingerprints[transactionFingerprint(tx.Type, tx.SourceID, tx.TargetID, tx.Amount.Amount.StringFixed(2), tx.Amount.Currency, tx.Date, tx.Description)] = true
 		if tx.ExternalID != "" {
 			existingExternalIDs[tx.ExternalID] = true
@@ -2727,10 +2843,11 @@ func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
 	groups := make(map[string][]domain.Transaction)
 	order := make([]string, 0)
 	for _, tx := range txs {
-		if _, ok := groups[tx.GroupID]; !ok {
-			order = append(order, tx.GroupID)
+		key := tx.PairKey()
+		if _, ok := groups[key]; !ok {
+			order = append(order, key)
 		}
-		groups[tx.GroupID] = append(groups[tx.GroupID], tx)
+		groups[key] = append(groups[key], tx)
 	}
 	type change struct {
 		GroupID    string   `json:"group_id"`
@@ -2744,8 +2861,8 @@ func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
 	changes := make([]change, 0)
 	updatedGroups := 0
 	updatedLines := 0
-	for _, groupID := range order {
-		lines := groups[groupID]
+	for _, key := range order {
+		lines := groups[key]
 		primary := lines[0]
 		updated := rules.Apply(primary, ruleList)
 		changed := updated.Description != primary.Description ||
@@ -2758,7 +2875,7 @@ func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		changes = append(changes, change{
-			GroupID: groupID, Before: primary.Description, After: updated.Description,
+			GroupID: primary.GroupID, Before: primary.Description, After: updated.Description,
 			CategoryID: updated.CategoryID, BudgetID: updated.BudgetID, TagIDs: updated.TagIDs, Cleared: updated.Cleared,
 		})
 		if in.DryRun {

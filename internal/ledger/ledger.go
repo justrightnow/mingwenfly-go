@@ -68,6 +68,133 @@ func Deltas(typ domain.TransactionType, amount decimal.Decimal) (sourceDelta, ta
 	}
 }
 
+type pairRep struct {
+	line  domain.Transaction
+	pairs int
+}
+
+// groupPairs groups identical mirrored journal lines. A normal transaction has
+// two identical lines; a split transaction has two identical lines per split.
+func groupPairs(lines []domain.Transaction) ([]pairRep, bool) {
+	if len(lines) < 2 || len(lines)%2 != 0 {
+		return nil, false
+	}
+	counts := make(map[string]int, len(lines))
+	order := make([]string, 0, len(lines))
+	reps := make(map[string]domain.Transaction, len(lines))
+	for _, line := range lines {
+		key := line.PairKey()
+		if _, ok := counts[key]; !ok {
+			order = append(order, key)
+			reps[key] = line
+		}
+		counts[key]++
+	}
+	out := make([]pairRep, 0, len(order))
+	for _, key := range order {
+		if counts[key]%2 != 0 {
+			return nil, false
+		}
+		out = append(out, pairRep{line: reps[key], pairs: counts[key] / 2})
+	}
+	return out, true
+}
+
+type groupMovement struct {
+	sourceID, targetID       string
+	sourceDelta, targetDelta decimal.Decimal
+	pairs                    int
+}
+
+// validatePair checks one movement representative against the account set.
+// It returns the balance movement when valid and reports issues otherwise.
+func validatePair(line domain.Transaction, accountByID map[string]domain.Account, groupID string, add func(Issue)) (groupMovement, bool) {
+	ok := true
+	source, sourceOK := accountByID[line.SourceID]
+	target, targetOK := accountByID[line.TargetID]
+	if !sourceOK {
+		add(Issue{
+			Code:          "missing_account",
+			Message:       fmt.Sprintf("transaction %s references missing source account %s", line.ID, line.SourceID),
+			GroupID:       groupID,
+			TransactionID: line.ID,
+			AccountID:     line.SourceID,
+		})
+		ok = false
+	}
+	if !targetOK {
+		add(Issue{
+			Code:          "missing_account",
+			Message:       fmt.Sprintf("transaction %s references missing target account %s", line.ID, line.TargetID),
+			GroupID:       groupID,
+			TransactionID: line.ID,
+			AccountID:     line.TargetID,
+		})
+		ok = false
+	}
+	if !line.Amount.Amount.IsPositive() {
+		add(Issue{
+			Code:          "invalid_amount",
+			Message:       fmt.Sprintf("transaction %s has non-positive amount %s", line.ID, line.Amount.Amount.String()),
+			GroupID:       groupID,
+			TransactionID: line.ID,
+		})
+		ok = false
+	}
+	if line.SourceID == line.TargetID {
+		add(Issue{
+			Code:          "self_transfer",
+			Message:       fmt.Sprintf("transaction %s uses the same account as source and target", line.ID),
+			GroupID:       groupID,
+			TransactionID: line.ID,
+			AccountID:     line.SourceID,
+		})
+		ok = false
+	}
+	if sourceOK && line.Amount.Currency != source.Currency {
+		add(Issue{
+			Code:          "currency_mismatch",
+			Message:       fmt.Sprintf("transaction %s currency %s does not match source account currency %s", line.ID, line.Amount.Currency, source.Currency),
+			GroupID:       groupID,
+			TransactionID: line.ID,
+			AccountID:     source.ID,
+		})
+		ok = false
+	}
+	if targetOK && line.Amount.Currency != target.Currency {
+		add(Issue{
+			Code:          "currency_mismatch",
+			Message:       fmt.Sprintf("transaction %s currency %s does not match target account currency %s", line.ID, line.Amount.Currency, target.Currency),
+			GroupID:       groupID,
+			TransactionID: line.ID,
+			AccountID:     target.ID,
+		})
+		ok = false
+	}
+	sourceDelta, targetDelta, validType := Deltas(line.Type, line.Amount.Amount)
+	if !validType {
+		add(Issue{
+			Code:          "invalid_type",
+			Message:       fmt.Sprintf("transaction %s has invalid type %q", line.ID, line.Type),
+			GroupID:       groupID,
+			TransactionID: line.ID,
+		})
+		ok = false
+	} else if !sourceDelta.Add(targetDelta).IsZero() {
+		add(Issue{
+			Code:          "unbalanced_group",
+			Message:       fmt.Sprintf("transaction group %s does not balance to zero", groupID),
+			GroupID:       groupID,
+			TransactionID: line.ID,
+		})
+		ok = false
+	}
+	return groupMovement{
+		sourceID: line.SourceID, targetID: line.TargetID,
+		sourceDelta: sourceDelta, targetDelta: targetDelta,
+	}, ok
+}
+
 // Check verifies that stored account balances match the movements recorded in
 // transactions and that every transaction group is internally consistent.
 func Check(accounts []domain.Account, txs []domain.Transaction) Result {
@@ -138,107 +265,36 @@ func Check(accounts []domain.Account, txs []domain.Transaction) Result {
 			groupIssue = true
 		}
 
-		for _, line := range lines[1:] {
-			if line.Type != first.Type || line.SourceID != first.SourceID ||
-				line.TargetID != first.TargetID || line.Amount.Currency != first.Amount.Currency ||
-				!line.Amount.Amount.Equal(first.Amount.Amount) {
+		pairs, paired := groupPairs(lines)
+		if !paired {
+			if !groupIssue {
 				add(Issue{
 					Code:          "inconsistent_group",
 					Message:       fmt.Sprintf("transaction group %s contains mismatched journal lines", groupID),
 					GroupID:       groupID,
-					TransactionID: line.ID,
+					TransactionID: first.ID,
 				})
-				groupIssue = true
-				break
 			}
-		}
-
-		source, sourceOK := accountByID[first.SourceID]
-		target, targetOK := accountByID[first.TargetID]
-		if !sourceOK {
-			add(Issue{
-				Code:          "missing_account",
-				Message:       fmt.Sprintf("transaction %s references missing source account %s", first.ID, first.SourceID),
-				GroupID:       groupID,
-				TransactionID: first.ID,
-				AccountID:     first.SourceID,
-			})
-			groupIssue = true
-		}
-		if !targetOK {
-			add(Issue{
-				Code:          "missing_account",
-				Message:       fmt.Sprintf("transaction %s references missing target account %s", first.ID, first.TargetID),
-				GroupID:       groupID,
-				TransactionID: first.ID,
-				AccountID:     first.TargetID,
-			})
-			groupIssue = true
-		}
-		if !first.Amount.Amount.IsPositive() {
-			add(Issue{
-				Code:          "invalid_amount",
-				Message:       fmt.Sprintf("transaction %s has non-positive amount %s", first.ID, first.Amount.Amount.String()),
-				GroupID:       groupID,
-				TransactionID: first.ID,
-			})
-			groupIssue = true
-		}
-		if first.SourceID == first.TargetID {
-			add(Issue{
-				Code:          "self_transfer",
-				Message:       fmt.Sprintf("transaction %s uses the same account as source and target", first.ID),
-				GroupID:       groupID,
-				TransactionID: first.ID,
-				AccountID:     first.SourceID,
-			})
-			groupIssue = true
-		}
-		if sourceOK && first.Amount.Currency != source.Currency {
-			add(Issue{
-				Code:          "currency_mismatch",
-				Message:       fmt.Sprintf("transaction %s currency %s does not match source account currency %s", first.ID, first.Amount.Currency, source.Currency),
-				GroupID:       groupID,
-				TransactionID: first.ID,
-				AccountID:     source.ID,
-			})
-			groupIssue = true
-		}
-		if targetOK && first.Amount.Currency != target.Currency {
-			add(Issue{
-				Code:          "currency_mismatch",
-				Message:       fmt.Sprintf("transaction %s currency %s does not match target account currency %s", first.ID, first.Amount.Currency, target.Currency),
-				GroupID:       groupID,
-				TransactionID: first.ID,
-				AccountID:     target.ID,
-			})
 			groupIssue = true
 		}
 
-		sourceDelta, targetDelta, validType := Deltas(first.Type, first.Amount.Amount)
-		if !validType {
-			add(Issue{
-				Code:          "invalid_type",
-				Message:       fmt.Sprintf("transaction %s has invalid type %q", first.ID, first.Type),
-				GroupID:       groupID,
-				TransactionID: first.ID,
-			})
-			groupIssue = true
-		} else if !sourceDelta.Add(targetDelta).IsZero() {
-			add(Issue{
-				Code:          "unbalanced_group",
-				Message:       fmt.Sprintf("transaction group %s does not balance to zero", groupID),
-				GroupID:       groupID,
-				TransactionID: first.ID,
-			})
-			groupIssue = true
+		movements := make([]groupMovement, 0, len(pairs))
+		for _, pair := range pairs {
+			movement, ok := validatePair(pair.line, accountByID, groupID, add)
+			if !ok {
+				groupIssue = true
+				continue
+			}
+			movement.pairs = pair.pairs
+			movements = append(movements, movement)
 		}
-
-		// Only apply a group's movement once: the two journal lines are
-		// mirrored records of the same movement.
-		if !groupIssue && sourceOK && targetOK && validType {
-			expected[first.SourceID] = expected[first.SourceID].Add(sourceDelta)
-			expected[first.TargetID] = expected[first.TargetID].Add(targetDelta)
+		if groupIssue {
+			continue
+		}
+		for _, movement := range movements {
+			factor := decimal.NewFromInt(int64(movement.pairs))
+			expected[movement.sourceID] = expected[movement.sourceID].Add(movement.sourceDelta.Mul(factor))
+			expected[movement.targetID] = expected[movement.targetID].Add(movement.targetDelta.Mul(factor))
 		}
 	}
 
@@ -287,35 +343,31 @@ func RecomputeBalances(accounts []domain.Account, txs []domain.Transaction) map[
 		}
 		groups[tx.GroupID] = append(groups[tx.GroupID], tx)
 	}
+	noop := func(Issue) {}
 	for _, groupID := range order {
-		lines := groups[groupID]
-		if len(lines) < 2 || len(lines)%2 != 0 {
+		pairs, ok := groupPairs(groups[groupID])
+		if !ok {
 			continue
 		}
-		first := lines[0]
-		consistent := true
-		for _, line := range lines[1:] {
-			if line.Type != first.Type || line.SourceID != first.SourceID ||
-				line.TargetID != first.TargetID || line.Amount.Currency != first.Amount.Currency ||
-				!line.Amount.Amount.Equal(first.Amount.Amount) {
-				consistent = false
+		movements := make([]groupMovement, 0, len(pairs))
+		valid := true
+		for _, pair := range pairs {
+			movement, pairOK := validatePair(pair.line, accountByID, groupID, noop)
+			if !pairOK {
+				valid = false
 				break
 			}
+			movement.pairs = pair.pairs
+			movements = append(movements, movement)
 		}
-		if !consistent || !first.Amount.Amount.IsPositive() || first.SourceID == first.TargetID {
+		if !valid {
 			continue
 		}
-		source, sourceOK := accountByID[first.SourceID]
-		target, targetOK := accountByID[first.TargetID]
-		if !sourceOK || !targetOK || first.Amount.Currency != source.Currency || first.Amount.Currency != target.Currency {
-			continue
+		for _, movement := range movements {
+			factor := decimal.NewFromInt(int64(movement.pairs))
+			expected[movement.sourceID] = expected[movement.sourceID].Add(movement.sourceDelta.Mul(factor))
+			expected[movement.targetID] = expected[movement.targetID].Add(movement.targetDelta.Mul(factor))
 		}
-		sourceDelta, targetDelta, ok := Deltas(first.Type, first.Amount.Amount)
-		if !ok || !sourceDelta.Add(targetDelta).IsZero() {
-			continue
-		}
-		expected[first.SourceID] = expected[first.SourceID].Add(sourceDelta)
-		expected[first.TargetID] = expected[first.TargetID].Add(targetDelta)
 	}
 	return expected
 }
