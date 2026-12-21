@@ -42,6 +42,7 @@ Base path: `/api/v1`
 - `GET /reports/tags` — income and expense totals by tag with tag names; optional `date_from`, `date_to`
 - `GET /reports/net-worth` — net worth trend; optional `date_from`, `date_to`, `interval=month|day`
 - `GET /ledger/check` — double-entry consistency check (balances, group integrity, currencies)
+- `POST /ledger/repair` — recompute account balances from initial balances and valid transaction groups, returning changes and a fresh check
 - `POST /auth/register`, `POST /auth/login`, `GET /auth/me`
 - `POST /auth/tokens`, `GET /auth/tokens`, `DELETE /auth/tokens/{id}`
 - `POST /auth/totp/setup`, `POST /auth/totp/enable`
@@ -82,6 +83,15 @@ A generated OpenAPI 3 document is available at `/openapi.json`.
 Transaction requests accept `external_id`, `notes`, `piggy_bank_id`, `cleared`,
 and `recurrence_id`, which preserve Firefly III-compatible metadata including
 Pocketmoney import identifiers.
+
+List endpoints (`/transactions`, `/accounts`, `/categories`, `/tags`, `/budgets`,
+`/rules`, `/recurrences`, `/webhooks`) support `search` (alias `q`), `sort`,
+`order=asc|desc`, `limit` and `offset`. The total number of matching rows is
+returned in the `X-Total-Count` response header. Transaction filters also accept
+RFC3339 `date_from`/`date_to` values.
+
+Account types include `asset`, `cash`, `expense`, `revenue`, `liability`, `debt`,
+`loan`, `mortgage` and `credit_card`.
 
 CSV import accepts headers such as `date`, `type`, `amount`, `currency_code`,
 `description`, `source_account`/`from_account`, `destination_account`/`to_account`,

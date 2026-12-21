@@ -265,3 +265,57 @@ func Check(accounts []domain.Account, txs []domain.Transaction) Result {
 	res.OK = len(res.Issues) == 0
 	return res
 }
+
+// RecomputeBalances returns the expected balance of each account derived from
+// its initial balance and all valid transaction groups.
+func RecomputeBalances(accounts []domain.Account, txs []domain.Transaction) map[string]decimal.Decimal {
+	accountByID := make(map[string]domain.Account, len(accounts))
+	expected := make(map[string]decimal.Decimal, len(accounts))
+	for _, account := range accounts {
+		accountByID[account.ID] = account
+		initial, err := decimal.NewFromString(account.InitialBalance)
+		if err != nil {
+			initial = decimal.Zero
+		}
+		expected[account.ID] = initial
+	}
+	groups := make(map[string][]domain.Transaction)
+	order := make([]string, 0)
+	for _, tx := range txs {
+		if _, exists := groups[tx.GroupID]; !exists {
+			order = append(order, tx.GroupID)
+		}
+		groups[tx.GroupID] = append(groups[tx.GroupID], tx)
+	}
+	for _, groupID := range order {
+		lines := groups[groupID]
+		if len(lines) < 2 || len(lines)%2 != 0 {
+			continue
+		}
+		first := lines[0]
+		consistent := true
+		for _, line := range lines[1:] {
+			if line.Type != first.Type || line.SourceID != first.SourceID ||
+				line.TargetID != first.TargetID || line.Amount.Currency != first.Amount.Currency ||
+				!line.Amount.Amount.Equal(first.Amount.Amount) {
+				consistent = false
+				break
+			}
+		}
+		if !consistent || !first.Amount.Amount.IsPositive() || first.SourceID == first.TargetID {
+			continue
+		}
+		source, sourceOK := accountByID[first.SourceID]
+		target, targetOK := accountByID[first.TargetID]
+		if !sourceOK || !targetOK || first.Amount.Currency != source.Currency || first.Amount.Currency != target.Currency {
+			continue
+		}
+		sourceDelta, targetDelta, ok := Deltas(first.Type, first.Amount.Amount)
+		if !ok || !sourceDelta.Add(targetDelta).IsZero() {
+			continue
+		}
+		expected[first.SourceID] = expected[first.SourceID].Add(sourceDelta)
+		expected[first.TargetID] = expected[first.TargetID].Add(targetDelta)
+	}
+	return expected
+}

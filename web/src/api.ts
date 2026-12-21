@@ -1,4 +1,4 @@
-export type AccountType = 'asset' | 'cash' | 'expense' | 'revenue' | 'liability';
+export type AccountType = 'asset' | 'cash' | 'expense' | 'revenue' | 'liability' | 'debt' | 'loan' | 'mortgage' | 'credit_card';
 export type TransactionType = 'withdrawal' | 'deposit' | 'transfer' | 'opening_balance' | 'reconciliation';
 
 export interface Account {

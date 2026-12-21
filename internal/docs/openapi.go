@@ -38,7 +38,7 @@ func Handler() http.Handler {
 				"post": operation("AdjustBalance", "Apply a signed balance adjustment", "object"),
 			},
 			"/api/v1/transactions": map[string]any{
-				"get":  operation("ListTransactions", "List journal lines", "array"),
+				"get":  operation("ListTransactions", "List journal lines (filters, search, sort, limit, offset; X-Total-Count)", "array"),
 				"post": operation("CreateTransaction", "Create a balanced transaction", "array"),
 			},
 			"/api/v1/transactions/import": map[string]any{
@@ -145,6 +145,9 @@ func Handler() http.Handler {
 			"/api/v1/budgets": map[string]any{
 				"get":  operation("ListBudgets", "List budgets with usage", "array"),
 				"post": operation("CreateBudget", "Create a budget limit", "object"),
+			},
+			"/api/v1/ledger/repair": map[string]any{
+				"post": operation("LedgerRepair", "Recompute account balances from the ledger", "object"),
 			},
 			"/api/v1/ledger/check": map[string]any{
 				"get": operation("LedgerCheck", "Check double-entry consistency and account balances", "object"),

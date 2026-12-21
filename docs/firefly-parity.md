@@ -10,7 +10,7 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 - ✅ Account CRUD with types asset/cash/expense/revenue/liability
 - ✅ Withdrawal, deposit, transfer, opening balance
 - ✅ Balance updates and insufficient-funds check on `/transfers`
-- 🟡 Additional Firefly account types (debt, loan, mortgage, credit card)
+- ✅ Additional Firefly account types (debt, loan, mortgage, credit card)
 - 🟡 Reconciliation transaction type
 - ✅ Soft delete / restore with balance reversal (whole group)
 - ⬜ Transaction splits (multiple journals in one group)
@@ -33,7 +33,7 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 - ✅ `GET /api/v1/ledger/check` consistency report
 - ✅ Reject non-positive amounts and self-transfers
 - ✅ Group soft delete / restore balance reversal
-- ⬜ Repair/recalculate endpoint
+- ✅ Repair/recalculate endpoint (`POST /ledger/repair`)
 
 ## 4. CSV import/export
 
@@ -68,8 +68,8 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 ## 8. REST API
 
 - ✅ REST JSON API and OpenAPI 3 document
-- 🟡 List filtering (transactions only)
-- ⬜ Pagination, sorting, search on list endpoints
+- ✅ List filtering, pagination (`limit`, `offset`), sorting and search on main list endpoints
+- ✅ `X-Total-Count` header for list responses
 - ⬜ User profile endpoint and user management
 
 ## 9. Webhooks and notifications

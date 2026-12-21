@@ -6,6 +6,10 @@ export const accountTypeLabels: Record<AccountType, string> = {
   expense: '支出',
   revenue: '收入',
   liability: '负债',
+  debt: '债务',
+  loan: '贷款',
+  mortgage: '房贷',
+  credit_card: '信用卡',
 };
 
 export const transactionTypeLabels: Record<TransactionType, string> = {
@@ -16,7 +20,7 @@ export const transactionTypeLabels: Record<TransactionType, string> = {
   reconciliation: '对账',
 };
 
-export const accountTypeOrder: AccountType[] = ['asset', 'cash', 'liability', 'expense', 'revenue'];
+export const accountTypeOrder: AccountType[] = ['asset', 'cash', 'liability', 'debt', 'loan', 'mortgage', 'credit_card', 'expense', 'revenue'];
 
 export function formatMoney(amount: string | number, currency: string, opts: { sign?: boolean } = {}): string {
   const value = typeof amount === 'string' ? Number(amount) : amount;

@@ -50,3 +50,20 @@ func (m Money) MarshalJSON() ([]byte, error) {
 		Currency string `json:"currency"`
 	}{m.String(), m.Currency})
 }
+
+// UnmarshalJSON parses money from {"amount":"12.34","currency":"CNY"}.
+func (m *Money) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Amount   string `json:"amount"`
+		Currency string `json:"currency"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	parsed, err := NewMoney(raw.Amount, raw.Currency)
+	if err != nil {
+		return err
+	}
+	*m = parsed
+	return nil
+}

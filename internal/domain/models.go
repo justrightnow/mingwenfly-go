@@ -8,16 +8,21 @@ import (
 type AccountType string
 
 const (
-	AccountAsset     AccountType = "asset"
-	AccountCash      AccountType = "cash"
-	AccountExpense   AccountType = "expense"
-	AccountRevenue   AccountType = "revenue"
-	AccountLiability AccountType = "liability"
+	AccountAsset       AccountType = "asset"
+	AccountCash        AccountType = "cash"
+	AccountExpense     AccountType = "expense"
+	AccountRevenue     AccountType = "revenue"
+	AccountLiability   AccountType = "liability"
+	AccountDebt        AccountType = "debt"
+	AccountLoan        AccountType = "loan"
+	AccountMortgage    AccountType = "mortgage"
+	AccountCreditCard  AccountType = "credit_card"
 )
 
 func (a AccountType) Valid() bool {
 	switch a {
-	case AccountAsset, AccountCash, AccountExpense, AccountRevenue, AccountLiability:
+	case AccountAsset, AccountCash, AccountExpense, AccountRevenue, AccountLiability,
+		AccountDebt, AccountLoan, AccountMortgage, AccountCreditCard:
 		return true
 	default:
 		return false

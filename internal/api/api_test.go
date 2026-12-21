@@ -1608,3 +1608,104 @@ func TestFirstUserClaimsLegacyData(t *testing.T) {
 		t.Fatalf("second user should not see legacy data: %s", list(secondToken))
 	}
 }
+
+func TestListPaginationSearchSortAndLedgerRepair(t *testing.T) {
+	s, st := newTestServer(t)
+	ctx := context.Background()
+	wallet, err := st.CreateAccount(ctx, domain.Account{Name: "Alpha Wallet", Type: domain.AccountAsset, Currency: "CNY", IncludeNetWorth: true, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shop, err := st.CreateAccount(ctx, domain.Account{Name: "Beta Shop", Type: domain.AccountExpense, Currency: "CNY", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := st.CreateAccount(ctx, domain.Account{Name: "Card", Type: domain.AccountCreditCard, Currency: "CNY", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Type != domain.AccountCreditCard {
+		t.Fatalf("credit card type not preserved: %+v", card)
+	}
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/accounts", `{"name":"Bad","type":"crypto","currency":"CNY"}`); w.Code != 400 {
+		t.Fatalf("invalid account type should fail: %d %s", w.Code, w.Body.String())
+	}
+	create := func(desc, amount, date string) {
+		t.Helper()
+		body := `{"type":"withdrawal","source_id":"` + wallet.ID + `","target_id":"` + shop.ID + `","amount":"` + amount + `","currency":"CNY","description":"` + desc + `","date":"` + date + `"}`
+		if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body); w.Code != 201 {
+			t.Fatalf("create tx: %d %s", w.Code, w.Body.String())
+		}
+	}
+	create("coffee", "5.00", "2026-01-02T00:00:00Z")
+	create("rent", "100.00", "2026-01-03T00:00:00Z")
+	create("coffee beans", "15.00", "2026-01-04T00:00:00Z")
+
+	// Search + sort + pagination returns a page with X-Total-Count.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/transactions?search=coffee&sort=amount&order=desc&limit=1", nil)
+	w := httptest.NewRecorder()
+	s.Router().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("search list: %d %s", w.Code, w.Body.String())
+	}
+	if w.Header().Get("X-Total-Count") != "4" { // two journal lines per matching group
+		t.Fatalf("X-Total-Count = %q, want 4", w.Header().Get("X-Total-Count"))
+	}
+	var page []domain.Transaction
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 1 || page[0].Description != "coffee beans" || page[0].Amount.String() != "15.00" {
+		t.Fatalf("unexpected page: %+v", page)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/transactions?search=coffee&sort=amount&order=desc&limit=1&offset=2", nil)
+	w = httptest.NewRecorder()
+	s.Router().ServeHTTP(w, req)
+	if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 1 || page[0].Description != "coffee" {
+		t.Fatalf("unexpected second page: %+v", page)
+	}
+
+	// Account search and sort.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/accounts?search=alpha&sort=name", nil)
+	w = httptest.NewRecorder()
+	s.Router().ServeHTTP(w, req)
+	if w.Code != 200 || w.Header().Get("X-Total-Count") != "1" || !strings.Contains(w.Body.String(), "Alpha Wallet") {
+		t.Fatalf("account search: %d %s %v", w.Code, w.Body.String(), w.Header())
+	}
+
+	// Corrupt a balance then repair it from the ledger.
+	if err := st.UpdateBalance(ctx, wallet.ID, decimal.RequireFromString("50")); err != nil {
+		t.Fatal(err)
+	}
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/ledger/repair", "")
+	if w.Code != 200 {
+		t.Fatalf("repair: %d %s", w.Code, w.Body.String())
+	}
+	var repair struct {
+		Repaired int `json:"repaired"`
+		Changes  []struct {
+			AccountID  string `json:"account_id"`
+			OldBalance string `json:"old_balance"`
+			NewBalance string `json:"new_balance"`
+		} `json:"changes"`
+		Check struct {
+			OK bool `json:"ok"`
+		} `json:"check"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &repair); err != nil {
+		t.Fatal(err)
+	}
+	if repair.Repaired != 1 || len(repair.Changes) != 1 || !repair.Check.OK {
+		t.Fatalf("unexpected repair result: %+v", repair)
+	}
+	if repair.Changes[0].NewBalance != "-120.00" || repair.Changes[0].OldBalance != "-70.00" {
+		t.Fatalf("unexpected repair change: %+v", repair.Changes[0])
+	}
+	repaired, err := st.GetAccount(ctx, wallet.ID)
+	if err != nil || repaired.Balance != "-120.00" {
+		t.Fatalf("balance after repair: %+v %v", repaired, err)
+	}
+}

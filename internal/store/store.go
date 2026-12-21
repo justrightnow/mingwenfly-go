@@ -532,7 +532,8 @@ func (s *Store) TransferBetweenAccounts(ctx context.Context, fromID, toID string
 	if from.Type != domain.AccountAsset && from.Type != domain.AccountCash {
 		return errors.New("source account must be asset or cash")
 	}
-	if to.Type != domain.AccountAsset && to.Type != domain.AccountCash && to.Type != domain.AccountLiability {
+	if to.Type != domain.AccountAsset && to.Type != domain.AccountCash && to.Type != domain.AccountLiability &&
+		to.Type != domain.AccountDebt && to.Type != domain.AccountLoan && to.Type != domain.AccountMortgage && to.Type != domain.AccountCreditCard {
 		return errors.New("target account must be asset, cash or liability")
 	}
 	fromBalance, err := decimal.NewFromString(from.Balance)

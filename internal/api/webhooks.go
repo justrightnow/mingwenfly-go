@@ -129,10 +129,22 @@ func (s *Server) listWebhooks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if out == nil {
-		out = []domain.Webhook{}
+	opts := parseListOptions(r.URL.Query())
+	less := func(a, b domain.Webhook) bool {
+		switch opts.sort {
+		case "created_at":
+			return a.CreatedAt.Before(b.CreatedAt)
+		case "url":
+			return a.URL < b.URL
+		default:
+			return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	match := func(hook domain.Webhook) bool {
+		return strings.Contains(strings.ToLower(hook.Name+" "+hook.URL), opts.search)
+	}
+	page, total := applyList(out, opts, less, match)
+	writeListJSON(w, page, total)
 }
 
 func (s *Server) getWebhook(w http.ResponseWriter, r *http.Request) {

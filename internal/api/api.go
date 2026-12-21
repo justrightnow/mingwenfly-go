@@ -177,6 +177,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/reports/tags", s.tagReport)
 		r.Get("/reports/net-worth", s.netWorthReport)
 		r.Get("/ledger/check", s.ledgerCheck)
+		r.Post("/ledger/repair", s.ledgerRepair)
 	})
 	return r
 }
@@ -554,7 +555,7 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) types(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
-		"account_types":     []domain.AccountType{domain.AccountAsset, domain.AccountCash, domain.AccountExpense, domain.AccountRevenue, domain.AccountLiability},
+		"account_types":     []domain.AccountType{domain.AccountAsset, domain.AccountCash, domain.AccountExpense, domain.AccountRevenue, domain.AccountLiability, domain.AccountDebt, domain.AccountLoan, domain.AccountMortgage, domain.AccountCreditCard},
 		"transaction_types": []domain.TransactionType{domain.TxWithdrawal, domain.TxDeposit, domain.TxTransfer, domain.TxOpening, domain.TxReconciliation},
 	})
 }
@@ -587,7 +588,27 @@ func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, out)
+	opts := parseListOptions(r.URL.Query())
+	less := func(a, b domain.Account) bool {
+		switch opts.sort {
+		case "balance":
+			da, _ := decimal.NewFromString(a.Balance)
+			db, _ := decimal.NewFromString(b.Balance)
+			return da.LessThan(db)
+		case "created_at":
+			return a.CreatedAt.Before(b.CreatedAt)
+		case "type":
+			return string(a.Type) < string(b.Type)
+		default:
+			return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		}
+	}
+	match := func(a domain.Account) bool {
+		hay := strings.ToLower(a.Name + " " + string(a.Type) + " " + a.Currency)
+		return strings.Contains(hay, opts.search)
+	}
+	page, total := applyList(out, opts, less, match)
+	writeListJSON(w, page, total)
 }
 
 func (s *Server) getAccount(w http.ResponseWriter, r *http.Request) {
@@ -1000,7 +1021,11 @@ func (s *Server) listCategories(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, out)
+	opts := parseListOptions(r.URL.Query())
+	less := func(a, b domain.Category) bool { return strings.ToLower(a.Name) < strings.ToLower(b.Name) }
+	match := func(c domain.Category) bool { return strings.Contains(strings.ToLower(c.Name), opts.search) }
+	page, total := applyList(out, opts, less, match)
+	writeListJSON(w, page, total)
 }
 
 func (s *Server) createTag(w http.ResponseWriter, r *http.Request) {
@@ -1023,7 +1048,11 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, out)
+	opts := parseListOptions(r.URL.Query())
+	less := func(a, b domain.Tag) bool { return strings.ToLower(a.Name) < strings.ToLower(b.Name) }
+	match := func(t domain.Tag) bool { return strings.Contains(strings.ToLower(t.Name), opts.search) }
+	page, total := applyList(out, opts, less, match)
+	writeListJSON(w, page, total)
 }
 
 type budgetRequest struct {
@@ -1154,7 +1183,26 @@ func (s *Server) listBudgets(w http.ResponseWriter, r *http.Request) {
 	for _, b := range budgets {
 		out = append(out, computeBudgetUsage(b, txs, b.StartDate, b.EndDate))
 	}
-	writeJSON(w, 200, out)
+	opts := parseListOptions(r.URL.Query())
+	less := func(a, b budgetUsage) bool {
+		switch opts.sort {
+		case "amount":
+			da, _ := decimal.NewFromString(a.Amount)
+			db, _ := decimal.NewFromString(b.Amount)
+			return da.LessThan(db)
+		case "percent":
+			return a.Percent < b.Percent
+		case "start_date":
+			return a.StartDate.Before(b.StartDate)
+		default:
+			return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		}
+	}
+	match := func(b budgetUsage) bool {
+		return strings.Contains(strings.ToLower(b.Name+" "+b.Notes), opts.search)
+	}
+	page, total := applyList(out, opts, less, match)
+	writeListJSON(w, page, total)
 }
 
 func (s *Server) getBudget(w http.ResponseWriter, r *http.Request) {
@@ -1603,8 +1651,29 @@ func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	out = filterTransactions(out, r.URL.Query())
-	writeJSON(w, 200, out)
+	q := r.URL.Query()
+	out = filterTransactions(out, q)
+	opts := parseListOptions(q)
+	less := func(a, b domain.Transaction) bool {
+		switch opts.sort {
+		case "amount":
+			return a.Amount.Amount.LessThan(b.Amount.Amount)
+		case "description":
+			return strings.ToLower(a.Description) < strings.ToLower(b.Description)
+		case "created_at":
+			return a.CreatedAt.Before(b.CreatedAt)
+		case "type":
+			return string(a.Type) < string(b.Type)
+		default:
+			return a.Date.Before(b.Date)
+		}
+	}
+	match := func(tx domain.Transaction) bool {
+		hay := strings.ToLower(tx.Description + " " + tx.Notes + " " + tx.ExternalID + " " + tx.CategoryID + " " + tx.SourceID + " " + tx.TargetID)
+		return strings.Contains(hay, opts.search)
+	}
+	page, total := applyList(out, opts, less, match)
+	writeListJSON(w, page, total)
 }
 
 func filterTransactions(txs []domain.Transaction, q url.Values) []domain.Transaction {
@@ -1615,12 +1684,6 @@ func filterTransactions(txs []domain.Transaction, q url.Values) []domain.Transac
 	budgetID := q.Get("budget_id")
 	dateFrom := q.Get("date_from")
 	dateTo := q.Get("date_to")
-	limit := 0
-	if raw := q.Get("limit"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			limit = n
-		}
-	}
 	out := make([]domain.Transaction, 0, len(txs))
 	for _, tx := range txs {
 		if accountID != "" && tx.SourceID != accountID && tx.TargetID != accountID {
@@ -1639,16 +1702,21 @@ func filterTransactions(txs []domain.Transaction, q url.Values) []domain.Transac
 			continue
 		}
 		date := tx.Date.Format("2006-01-02")
-		if dateFrom != "" && date < dateFrom {
+		fromDay := dateFrom
+		if len(fromDay) > 10 {
+			fromDay = fromDay[:10]
+		}
+		toDay := dateTo
+		if len(toDay) > 10 {
+			toDay = toDay[:10]
+		}
+		if fromDay != "" && date < fromDay {
 			continue
 		}
-		if dateTo != "" && date > dateTo {
+		if toDay != "" && date > toDay {
 			continue
 		}
 		out = append(out, tx)
-		if limit > 0 && len(out) >= limit {
-			break
-		}
 	}
 	return out
 }
@@ -2068,6 +2136,54 @@ func (s *Server) netWorthReport(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) ledgerRepair(w http.ResponseWriter, r *http.Request) {
+	accounts, err := s.store.ListAccounts(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	txs, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	expected := ledger.RecomputeBalances(accounts, txs)
+	type change struct {
+		AccountID  string `json:"account_id"`
+		Name       string `json:"name"`
+		OldBalance string `json:"old_balance"`
+		NewBalance string `json:"new_balance"`
+	}
+	changes := []change{}
+	for _, a := range accounts {
+		want, ok := expected[a.ID]
+		if !ok {
+			continue
+		}
+		current, err := decimal.NewFromString(a.Balance)
+		if err != nil || current.Equal(want) {
+			continue
+		}
+		if err := s.store.UpdateBalance(r.Context(), a.ID, want.Sub(current)); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		changes = append(changes, change{
+			AccountID: a.ID, Name: a.Name, OldBalance: current.StringFixed(2), NewBalance: want.StringFixed(2),
+		})
+	}
+	updated, err := s.store.ListAccounts(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"repaired": len(changes),
+		"changes":  changes,
+		"check":    ledger.Check(updated, txs),
+	})
+}
+
 func (s *Server) ledgerCheck(w http.ResponseWriter, r *http.Request) {
 	accounts, err := s.store.ListAccounts(r.Context())
 	if err != nil {
@@ -2413,7 +2529,22 @@ func (s *Server) listRules(w http.ResponseWriter, r *http.Request) {
 	for _, item := range items {
 		out = append(out, rules.Normalize(item))
 	}
-	writeJSON(w, 200, out)
+	opts := parseListOptions(r.URL.Query())
+	less := func(a, b domain.Rule) bool {
+		switch opts.sort {
+		case "priority":
+			return a.Priority < b.Priority
+		case "enabled":
+			return !a.Enabled && b.Enabled
+		default:
+			return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		}
+	}
+	match := func(rule domain.Rule) bool {
+		return strings.Contains(strings.ToLower(rule.Name+" "+rule.Field+" "+rule.Value+" "+rule.ActionValue), opts.search)
+	}
+	page, total := applyList(out, opts, less, match)
+	writeListJSON(w, page, total)
 }
 
 func (s *Server) testRule(w http.ResponseWriter, r *http.Request) {
@@ -2584,7 +2715,26 @@ func (s *Server) listRecurrences(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 200, out)
+	opts := parseListOptions(r.URL.Query())
+	less := func(a, b domain.Recurrence) bool {
+		switch opts.sort {
+		case "name":
+			return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+		case "start_date":
+			return a.StartDate.Before(b.StartDate)
+		case "amount":
+			da, _ := decimal.NewFromString(a.Amount)
+			db, _ := decimal.NewFromString(b.Amount)
+			return da.LessThan(db)
+		default:
+			return a.NextDate.Before(b.NextDate)
+		}
+	}
+	match := func(rec domain.Recurrence) bool {
+		return strings.Contains(strings.ToLower(rec.Name+" "+rec.Description), opts.search)
+	}
+	page, total := applyList(out, opts, less, match)
+	writeListJSON(w, page, total)
 }
 
 type recurrenceRunResult struct {
