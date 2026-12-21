@@ -80,16 +80,25 @@ func Handler() http.Handler {
 				"post": operation("RunRecurrence", "Execute the next occurrence of a recurrence", "object"),
 			},
 			"/api/v1/reports/summary": map[string]any{
-				"get": operation("Summary", "Get totals and net worth", "object"),
+				"get": operation("Summary", "Get totals and net worth (optional date_from, date_to, currency)", "object"),
 			},
 			"/api/v1/reports/categories": map[string]any{
-				"get": operation("CategoryReport", "Get income and expense by category", "object"),
+				"get": operation("CategoryReport", "Get income and expense by category (optional date range)", "object"),
 			},
 			"/api/v1/reports/monthly": map[string]any{
-				"get": operation("MonthlyReport", "Get income and expense by month", "object"),
+				"get": operation("MonthlyReport", "Get income and expense by month (optional date range)", "object"),
 			},
 			"/api/v1/reports/budgets": map[string]any{
 				"get": operation("BudgetReport", "Get budget limits with spent and remaining amounts", "object"),
+			},
+			"/api/v1/reports/accounts": map[string]any{
+				"get": operation("AccountReport", "Get inflow, outflow and net change per account (optional date range)", "object"),
+			},
+			"/api/v1/reports/tags": map[string]any{
+				"get": operation("TagReport", "Get income and expense by tag (optional date range)", "object"),
+			},
+			"/api/v1/reports/net-worth": map[string]any{
+				"get": operation("NetWorthReport", "Get net worth trend points (date range, interval=month|day)", "object"),
 			},
 			"/api/v1/budgets": map[string]any{
 				"get":  operation("ListBudgets", "List budgets with usage", "array"),

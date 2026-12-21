@@ -28,10 +28,13 @@ Base path: `/api/v1`
 - `POST /attachments?object_type=...&object_id=...` (multipart field `file`)
 - `GET /attachments?object_type=...&object_id=...`
 - `GET /attachments/{id}/download`, `DELETE /attachments/{id}`
-- `GET /reports/summary`
-- `GET /reports/categories` — income and expense totals by category
-- `GET /reports/monthly` — income and expense totals by month
+- `GET /reports/summary` — totals and net worth; optional `date_from`, `date_to`, `currency`
+- `GET /reports/categories` — income and expense totals by category; optional `date_from`, `date_to`
+- `GET /reports/monthly` — income and expense totals by month; optional `date_from`, `date_to`
 - `GET /reports/budgets` — budget usage with optional `date_from`, `date_to`
+- `GET /reports/accounts` — per-account inflow, outflow and net change; optional `date_from`, `date_to`
+- `GET /reports/tags` — income and expense totals by tag with tag names; optional `date_from`, `date_to`
+- `GET /reports/net-worth` — net worth trend; optional `date_from`, `date_to`, `interval=month|day`
 - `GET /ledger/check` — double-entry consistency check (balances, group integrity, currencies)
 - `POST /auth/register`, `POST /auth/login`, `POST /auth/tokens`
 - `GET /auth/tokens`, `DELETE /auth/tokens/{id}`

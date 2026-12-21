@@ -869,3 +869,162 @@ func TestRecurrenceSchedulingAndRunDue(t *testing.T) {
 		t.Fatalf("transactions = %d, want 10", len(txs))
 	}
 }
+
+func TestReportDateRangesAndNewReports(t *testing.T) {
+	s, st := newTestServer(t)
+	ctx := context.Background()
+	wallet, err := st.CreateAccount(ctx, domain.Account{Name: "wallet", Type: domain.AccountAsset, Currency: "CNY", IncludeNetWorth: true, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	external, err := st.CreateAccount(ctx, domain.Account{Name: "external", Type: domain.AccountRevenue, Currency: "CNY", IncludeNetWorth: false, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	food, err := st.CreateAccount(ctx, domain.Account{Name: "food", Type: domain.AccountExpense, Currency: "CNY", IncludeNetWorth: false, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, err := st.CreateTag(ctx, domain.Tag{Name: "groceries"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := st.CreateCategory(ctx, domain.Category{Name: "groceries"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(body string) {
+		t.Helper()
+		if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body); w.Code != 201 {
+			t.Fatalf("create tx: %d %s", w.Code, w.Body.String())
+		}
+	}
+	// Deposit 100 into wallet on Jan 10 (source is the receiving account).
+	post(`{"type":"deposit","source_id":"` + wallet.ID + `","target_id":"` + external.ID + `","amount":"100.00","currency":"CNY","date":"2026-01-10T00:00:00Z"}`)
+	// Withdrawal 30 from wallet on Feb 15 tagged groceries.
+	post(`{"type":"withdrawal","source_id":"` + wallet.ID + `","target_id":"` + food.ID + `","amount":"30.00","currency":"CNY","date":"2026-02-15T00:00:00Z","category_id":"` + cat.ID + `","tag_ids":["` + tag.ID + `"]}`)
+	// Withdrawal 10 from wallet on Mar 5.
+	post(`{"type":"withdrawal","source_id":"` + wallet.ID + `","target_id":"` + food.ID + `","amount":"10.00","currency":"CNY","date":"2026-03-05T00:00:00Z"}`)
+
+	// Summary with date range.
+	w := request(t, s.Router(), http.MethodGet, "/api/v1/reports/summary?date_from=2026-02-01&date_to=2026-02-28", "")
+	if w.Code != 200 {
+		t.Fatalf("summary: %d %s", w.Code, w.Body.String())
+	}
+	var summary struct {
+		Income           string `json:"income"`
+		Expense          string `json:"expense"`
+		TransactionCount int    `json:"transaction_count"`
+		NetWorth         string `json:"net_worth"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.Income != "0.00" || summary.Expense != "30.00" || summary.TransactionCount != 1 || summary.NetWorth != "60.00" {
+		t.Fatalf("unexpected ranged summary: %+v", summary)
+	}
+
+	// Categories with date range exclude the March transaction.
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/reports/categories?date_from=2026-02-01&date_to=2026-02-28", "")
+	if w.Code != 200 {
+		t.Fatalf("categories: %d %s", w.Code, w.Body.String())
+	}
+	var categories struct {
+		Expense map[string]string `json:"expense_by_category"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &categories); err != nil {
+		t.Fatal(err)
+	}
+	if categories.Expense[cat.ID] != "30.00" || len(categories.Expense) != 1 {
+		t.Fatalf("unexpected ranged categories: %+v", categories)
+	}
+
+	// Monthly with date range only includes February.
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/reports/monthly?date_from=2026-02-01&date_to=2026-02-28", "")
+	if w.Code != 200 {
+		t.Fatalf("monthly: %d %s", w.Code, w.Body.String())
+	}
+	var monthly map[string]map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &monthly); err != nil {
+		t.Fatal(err)
+	}
+	if len(monthly) != 1 || monthly["2026-02"]["expense"] != "30.00" {
+		t.Fatalf("unexpected ranged monthly: %+v", monthly)
+	}
+
+	// Account report for February.
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/reports/accounts?date_from=2026-02-01&date_to=2026-02-28", "")
+	if w.Code != 200 {
+		t.Fatalf("accounts report: %d %s", w.Code, w.Body.String())
+	}
+	var accountReport struct {
+		Accounts []struct {
+			AccountID string `json:"account_id"`
+			Inflow    string `json:"inflow"`
+			Outflow   string `json:"outflow"`
+			NetChange string `json:"net_change"`
+			Balance   string `json:"balance"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &accountReport); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]struct{ inflow, outflow, net, balance string }{}
+	for _, row := range accountReport.Accounts {
+		rows[row.AccountID] = struct{ inflow, outflow, net, balance string }{row.Inflow, row.Outflow, row.NetChange, row.Balance}
+	}
+	if r := rows[wallet.ID]; r.outflow != "30.00" || r.net != "-30.00" || r.balance != "60.00" {
+		t.Fatalf("wallet row: %+v", r)
+	}
+	if r := rows[food.ID]; r.inflow != "30.00" || r.net != "30.00" {
+		t.Fatalf("food row: %+v", r)
+	}
+
+	// Tag report for February.
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/reports/tags?date_from=2026-02-01&date_to=2026-02-28", "")
+	if w.Code != 200 {
+		t.Fatalf("tags report: %d %s", w.Code, w.Body.String())
+	}
+	var tagReport struct {
+		ExpenseByTag map[string]string `json:"expense_by_tag"`
+		TagNames     map[string]string `json:"tag_names"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &tagReport); err != nil {
+		t.Fatal(err)
+	}
+	if tagReport.ExpenseByTag[tag.ID] != "30.00" || tagReport.TagNames[tag.ID] != "groceries" {
+		t.Fatalf("unexpected tag report: %+v", tagReport)
+	}
+
+	// Net worth trend across Jan-Mar.
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/reports/net-worth?date_from=2026-01-01&date_to=2026-03-31&interval=month", "")
+	if w.Code != 200 {
+		t.Fatalf("net worth report: %d %s", w.Code, w.Body.String())
+	}
+	var netWorth struct {
+		Current string `json:"current_net_worth"`
+		Points  []struct {
+			Date     string `json:"date"`
+			NetWorth string `json:"net_worth"`
+		} `json:"points"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &netWorth); err != nil {
+		t.Fatal(err)
+	}
+	wantPoints := []struct{ date, value string }{
+		{"2026-01-31", "100.00"}, {"2026-02-28", "70.00"}, {"2026-03-31", "60.00"},
+	}
+	if netWorth.Current != "60.00" || len(netWorth.Points) != len(wantPoints) {
+		t.Fatalf("unexpected net worth: %+v", netWorth)
+	}
+	for i, want := range wantPoints {
+		if netWorth.Points[i].Date != want.date || netWorth.Points[i].NetWorth != want.value {
+			t.Fatalf("point %d = %+v, want %+v", i, netWorth.Points[i], want)
+		}
+	}
+
+	// Invalid date range.
+	if w := request(t, s.Router(), http.MethodGet, "/api/v1/reports/summary?date_from=2026-03-01&date_to=2026-02-01", ""); w.Code != 400 {
+		t.Fatalf("invalid range should be 400: %d %s", w.Code, w.Body.String())
+	}
+}

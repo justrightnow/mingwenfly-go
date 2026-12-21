@@ -61,9 +61,9 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 
 - ✅ Summary, category and monthly reports
 - ✅ Currency conversion for summary
-- ⬜ Date range filters on reports
-- ⬜ Account, tag and budget reports
-- ⬜ Net worth / balance trend report
+- ✅ Date range filters on summary, categories, monthly, budgets and new reports
+- ✅ Account, tag and budget reports
+- ✅ Net worth trend report (`GET /reports/net-worth`, month/day intervals)
 
 ## 8. REST API
 
