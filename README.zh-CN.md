@@ -2,7 +2,7 @@
 
 [![Go](https://github.com/justrightnow/mingwenfly-go/actions/workflows/ci.yml/badge.svg)](https://github.com/justrightnow/mingwenfly-go/actions/workflows/ci.yml)
 
-[English README](README.md)
+[English README](README.en.md)
 
 一个使用 Go 重写的轻量级、自托管个人财务管理工具。设计理念参考 Firefly III，强调部署简单、API 优先与数据可迁移。
 
@@ -64,6 +64,16 @@ go run ./cmd/server
 - 所有财务数据按用户隔离（`owner_id`），用户只能查看和修改自己的数据。
 - 管理员可通过 `/api/v1/users` 管理用户、调整角色；最后一位管理员和当前用户不能被降级或删除。
 - 支持 TOTP 两步验证；启用后登录需要附带验证码。
+
+## 链上钱包追踪
+
+「链上钱包」页面可只读追踪一个 Ethereum 地址（默认
+`0xC2fFc1Ad6Ce607175D3Ace3bCB88806892faBFbD`），显示 ETH 余额、交易次数和原生
+ETH 转入转出记录。数据来自 `ONCHAIN_RPC_URL` 配置的 JSON-RPC 节点（默认公共节点），
+也可在页面上临时输入任意 0x 地址查询。交易记录会在本地建立索引
+（默认每个地址一个 `data/onchain-index-<地址>.json` 文件）：首次扫描一个有限的近期
+区块窗口，之后只增量扫描新区块。该功能是外部观察视图，不会把链上资产写入复式账本，
+也不会影响余额校验。
 
 示例：创建账户
 
@@ -172,6 +182,9 @@ curl http://localhost:8080/api/v1/accounts
 | `WEBHOOK_URL` | 空 | 已弃用的旧版 Webhook 地址（请改用数据库 Webhook） |
 | `WEBHOOK_SECRET` | 空 | 已弃用的旧版 `X-Webhook-Secret` 值 |
 | `UPLOAD_DIR` | `data/uploads` | 附件存储目录 |
+| `ONCHAIN_RPC_URL` | 公共 Ethereum RPC | 可选的链上钱包 JSON-RPC 节点 |
+| `ONCHAIN_ADDRESS` | `0xC2fFc1Ad6Ce607175D3Ace3bCB88806892faBFbD` | 链上钱包页面默认地址 |
+| `ONCHAIN_CACHE_FILE` | `data/onchain-index-<地址>.json` | 本地交易索引文件（显式设置则为固定路径） |
 
 已弃用配置、旧版 API 字段与 v1.0 移除计划见 [`docs/deprecations.md`](docs/deprecations.md)。
 

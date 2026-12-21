@@ -301,3 +301,21 @@ Failed  也解决一下，老收到失败告警邮件
 ```text
 Contributors 也去掉 claude
 ```
+
+## 文档撰写
+
+### 18. 主页 README 展示中文
+
+- 日期时间：2026-12-21 15:25 +0800
+- 所属会话存档：[代码库历史与架构分析](2026-12-21-代码库历史与架构分析.md)
+- 任务类型：文档撰写
+- 涉及模块：README、文档
+- 是否涉及代码修改：否
+- 状态：已完成
+- 关键词/标签：README、中文首页、English README
+- 关联 PR/Issue：无
+- 备注：将中文 README 设为 GitHub 默认首页 `README.md`，保留英文版为 `README.en.md`，同步修正 `README.zh-CN.md` 的英文入口链接
+
+```text
+主页readme展示中文
+```
