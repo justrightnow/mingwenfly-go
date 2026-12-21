@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     id TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL DEFAULT '',
     group_id TEXT NOT NULL,
+    pair_id TEXT NOT NULL DEFAULT '',
     type TEXT NOT NULL,
     source_id TEXT NOT NULL,
     target_id TEXT NOT NULL,
@@ -117,6 +118,7 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL DEFAULT 'user',
     totp_secret TEXT,
     totp_enabled INTEGER NOT NULL DEFAULT 0,
+    totp_last_used BIGINT NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
 

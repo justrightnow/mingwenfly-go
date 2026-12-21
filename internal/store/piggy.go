@@ -61,28 +61,85 @@ func (s *Store) ListPiggyBanks(ctx context.Context) ([]domain.PiggyBank, error) 
 	return out, rows.Err()
 }
 
-func (s *Store) UpdatePiggyBankAmount(ctx context.Context, id string, delta decimal.Decimal) (domain.PiggyBank, error) {
-	items, err := s.ListPiggyBanks(ctx)
-	if err != nil {
+func (s *Store) getPiggyBankForUpdate(ctx context.Context, id string) (domain.PiggyBank, error) {
+	query := `SELECT id,name,account_id,target_amount,currency,current_amount,start_date,target_date,notes,active FROM piggy_banks WHERE id=? AND owner_id=?`
+	if s.pg {
+		query += ` FOR UPDATE`
+	}
+	row := s.queryRow(ctx, query, id, s.owner(ctx))
+	var b domain.PiggyBank
+	var target, start, targetDate sql.NullString
+	var active int
+	if err := row.Scan(&b.ID, &b.Name, &b.AccountID, &target, &b.Currency, &b.CurrentAmount, &start, &targetDate, &b.Notes, &active); err != nil {
 		return domain.PiggyBank{}, err
 	}
-	for _, b := range items {
-		if b.ID != id {
-			continue
+	b.TargetAmount = target.String
+	if start.Valid {
+		b.StartDate, _ = time.Parse(time.RFC3339, start.String)
+	}
+	if targetDate.Valid {
+		b.TargetDate, _ = time.Parse(time.RFC3339, targetDate.String)
+	}
+	b.Active = active != 0
+	return b, nil
+}
+
+// MovePiggyBank reserves or releases funds atomically. A deposit reduces the
+// linked account balance and increases the reservation; a withdrawal does the
+// reverse and may not take the reservation below zero.
+func (s *Store) MovePiggyBank(ctx context.Context, id string, deposit bool, delta decimal.Decimal) (domain.PiggyBank, error) {
+	if !delta.IsPositive() {
+		return domain.PiggyBank{}, errors.New("amount must be a positive decimal")
+	}
+	var out domain.PiggyBank
+	err := s.withTx(ctx, func(tx *Store) error {
+		b, err := tx.getPiggyBankForUpdate(ctx, id)
+		if err != nil {
+			return err
 		}
 		current, err := decimal.NewFromString(b.CurrentAmount)
 		if err != nil {
-			return domain.PiggyBank{}, err
+			return err
 		}
-		next := current.Add(delta)
+		signed := delta
+		accountDelta := delta.Neg()
+		if !deposit {
+			signed = delta.Neg()
+			accountDelta = delta
+		}
+		next := current.Add(signed)
 		if next.LessThan(decimal.Zero) {
-			return domain.PiggyBank{}, errors.New("piggy bank cannot have a negative balance")
+			return errors.New("piggy bank cannot have a negative balance")
+		}
+		account, err := tx.getAccountForUpdate(ctx, b.AccountID)
+		if err != nil {
+			return err
+		}
+		balance, err := decimal.NewFromString(account.Balance)
+		if err != nil {
+			return err
+		}
+		if err := tx.setBalance(ctx, b.AccountID, balance.Add(accountDelta).StringFixed(2)); err != nil {
+			return err
 		}
 		b.CurrentAmount = next.StringFixed(2)
-		if err := s.exec(ctx, `UPDATE piggy_banks SET current_amount=? WHERE id=? AND owner_id=?`, b.CurrentAmount, id, s.owner(ctx)); err != nil {
-			return domain.PiggyBank{}, err
+		if err := tx.exec(ctx, `UPDATE piggy_banks SET current_amount=? WHERE id=? AND owner_id=?`, b.CurrentAmount, id, s.owner(ctx)); err != nil {
+			return err
 		}
-		return b, nil
+		out = b
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) UpdatePiggyBankAmount(ctx context.Context, id string, delta decimal.Decimal) (domain.PiggyBank, error) {
+	deposit := delta.IsPositive()
+	if delta.IsZero() {
+		return domain.PiggyBank{}, errors.New("amount must be a positive decimal")
 	}
-	return domain.PiggyBank{}, errors.New("piggy bank not found")
+	amount := delta
+	if amount.IsNegative() {
+		amount = amount.Neg()
+	}
+	return s.MovePiggyBank(ctx, id, deposit, amount)
 }

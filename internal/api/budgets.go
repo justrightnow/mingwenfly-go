@@ -168,24 +168,81 @@ func nextBudgetPeriod(end time.Time, period string) (time.Time, time.Time) {
 	return start, next.Add(-time.Second)
 }
 
+// advanceBudgetPeriod returns the period containing now after advancing an
+// expired period end. Daily/weekly steps are computed arithmetically so very
+// old budgets cannot exhaust a fixed loop cap; calendar months preserve the
+// existing repeated AddDate behavior.
+func advanceBudgetPeriod(end time.Time, period string, now time.Time) (time.Time, time.Time) {
+	start := end.UTC().Add(time.Second)
+	periodEnd := func(s time.Time, days, months int) time.Time {
+		return s.AddDate(0, months, days).Add(-time.Second)
+	}
+	switch period {
+	case "daily":
+		if !start.After(now) {
+			steps := int(now.Sub(start).Hours() / 24)
+			start = start.AddDate(0, 0, steps)
+		}
+		return start, periodEnd(start, 1, 0)
+	case "weekly":
+		if !start.After(now) {
+			steps := int(now.Sub(start).Hours() / (24 * 7))
+			start = start.AddDate(0, 0, steps*7)
+		}
+		return start, periodEnd(start, 7, 0)
+	}
+	months := 12
+	switch period {
+	case "monthly":
+		months = 1
+	case "quarterly":
+		months = 3
+	case "yearly":
+		months = 12
+	}
+	endOfPeriod := periodEnd(start, 0, months)
+	for endOfPeriod.Before(now) {
+		next := start.AddDate(0, months, 0)
+		if !next.After(start) { // defensive guard against malformed periods
+			break
+		}
+		start = next
+		endOfPeriod = periodEnd(start, 0, months)
+	}
+	return start, endOfPeriod
+}
+
 // rolloverBudget advances an expired auto-budget to its current period and
-// resets its amount to the configured auto-budget amount.
+// resets its amount to the configured auto-budget amount. The database update
+// is a compare-and-swap on end_date; if another request changed the budget we
+// re-read and retry instead of overwriting its edit.
 func (s *Server) rolloverBudget(ctx context.Context, b domain.BudgetLimit) domain.BudgetLimit {
-	if b.AutoBudgetType != "reset" || !b.Active || b.EndDate.IsZero() {
-		return b
-	}
-	now := time.Now().UTC()
-	if !b.EndDate.Before(now) {
-		return b
-	}
-	for i := 0; i < 5000 && b.EndDate.Before(now); i++ {
-		b.StartDate, b.EndDate = nextBudgetPeriod(b.EndDate, b.AutoBudgetPeriod)
-	}
-	if b.AutoBudgetAmount != "" {
-		b.Amount = b.AutoBudgetAmount
-	}
-	if updated, err := s.store.UpdateBudget(ctx, b); err == nil {
-		return updated
+	for attempt := 0; attempt < 3; attempt++ {
+		if b.AutoBudgetType != "reset" || !b.Active || b.EndDate.IsZero() {
+			return b
+		}
+		now := time.Now().UTC()
+		if !b.EndDate.Before(now) {
+			return b
+		}
+		oldEnd := b.EndDate
+		next := b
+		next.StartDate, next.EndDate = advanceBudgetPeriod(b.EndDate, b.AutoBudgetPeriod, now)
+		if b.AutoBudgetAmount != "" {
+			next.Amount = b.AutoBudgetAmount
+		}
+		updated, ok, err := s.store.AdvanceBudgetPeriod(ctx, next, oldEnd)
+		if err != nil {
+			return b
+		}
+		if ok {
+			return updated
+		}
+		fresh, err := s.store.GetBudget(ctx, b.ID)
+		if err != nil {
+			return b
+		}
+		b = fresh
 	}
 	return b
 }

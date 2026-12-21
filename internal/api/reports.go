@@ -391,42 +391,7 @@ func (s *Server) netWorthReport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) ledgerRepair(w http.ResponseWriter, r *http.Request) {
-	accounts, err := s.store.ListAccounts(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	txs, err := s.store.ListTransactions(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	expected := ledger.RecomputeBalances(accounts, txs)
-	type change struct {
-		AccountID  string `json:"account_id"`
-		Name       string `json:"name"`
-		OldBalance string `json:"old_balance"`
-		NewBalance string `json:"new_balance"`
-	}
-	changes := []change{}
-	for _, a := range accounts {
-		want, ok := expected[a.ID]
-		if !ok {
-			continue
-		}
-		current, err := decimal.NewFromString(a.Balance)
-		if err != nil || current.Equal(want) {
-			continue
-		}
-		if err := s.store.UpdateBalance(r.Context(), a.ID, want.Sub(current)); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		changes = append(changes, change{
-			AccountID: a.ID, Name: a.Name, OldBalance: current.StringFixed(2), NewBalance: want.StringFixed(2),
-		})
-	}
-	updated, err := s.store.ListAccounts(r.Context())
+	updated, txs, changes, err := s.store.ReconcileBalances(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return

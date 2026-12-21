@@ -45,6 +45,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 	size, err := io.Copy(out, file)
 	closeErr := out.Close()
 	if err != nil || closeErr != nil {
+		_ = os.Remove(storagePath)
 		writeErr(w, http.StatusInternalServerError, errors.New("failed to store attachment"))
 		return
 	}
@@ -57,6 +58,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 		ContentType: contentType, Size: size,
 	}, storagePath)
 	if err != nil {
+		_ = os.Remove(storagePath)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -99,12 +101,19 @@ func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	path, err := s.store.DeleteAttachment(r.Context(), id)
+	_, path, err := s.store.GetAttachment(r.Context(), id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	_ = os.Remove(path)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		writeErr(w, http.StatusInternalServerError, errors.New("failed to remove attachment file"))
+		return
+	}
+	if _, err := s.store.DeleteAttachment(r.Context(), id); err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
 	s.audit(r, "attachment.deleted", "attachment", id, "")
 	w.WriteHeader(http.StatusNoContent)
 }

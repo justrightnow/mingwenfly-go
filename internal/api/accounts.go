@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ func (s *Server) createTransfer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("amount must be a positive decimal"))
 		return
 	}
-	if err := s.store.TransferBetweenAccounts(r.Context(), in.FromID, in.ToID, amount); err != nil {
+	if err := s.store.TransferBetweenAccounts(r.Context(), in.FromID, in.ToID, strings.ToUpper(strings.TrimSpace(in.Currency)), amount); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -142,6 +143,14 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if err := s.store.DeleteAccount(r.Context(), id); err != nil {
+		if strings.Contains(err.Error(), "in use") {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
 		writeErr(w, 500, err)
 		return
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
 	"github.com/justrightnow/mingwenfly-go/internal/recurrence"
+	"github.com/justrightnow/mingwenfly-go/internal/store"
 	"github.com/shopspring/decimal"
 )
 
@@ -68,12 +69,12 @@ func decodeRecurrenceBody(r *http.Request, base domain.Recurrence) (domain.Recur
 
 func (s *Server) updateRecurrence(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	in, err := s.store.GetRecurrence(r.Context(), id)
+	expected, err := s.store.GetRecurrence(r.Context(), id)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	in, err = decodeRecurrenceBody(r, in)
+	in, err := decodeRecurrenceBody(r, expected)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -84,8 +85,12 @@ func (s *Server) updateRecurrence(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	out, err := s.store.UpdateRecurrence(r.Context(), in)
+	out, err := s.store.UpdateRecurrenceIfUnchanged(r.Context(), in, expected)
 	if err != nil {
+		if errors.Is(err, store.ErrRecurrenceConflict) {
+			writeErr(w, http.StatusConflict, errors.New("recurrence changed concurrently; retry"))
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -181,7 +186,7 @@ func (s *Server) executeRecurrence(ctx context.Context, r *http.Request, rec dom
 		Currency: rec.Currency, Description: rec.Description, Date: runDate.Format(time.RFC3339),
 		CategoryID: rec.CategoryID, RecurrenceID: rec.ID,
 	}
-	result, status, err := s.createTransactionInternal(ctx, in)
+	prep, status, err := s.prepareTransaction(ctx, in)
 	if err != nil {
 		if status == 0 {
 			status = http.StatusInternalServerError
@@ -189,16 +194,22 @@ func (s *Server) executeRecurrence(ctx context.Context, r *http.Request, rec dom
 		return recurrenceRunResult{}, rec, err
 	}
 	next, remaining, active := recurrence.Advance(rec)
-	rec.NextDate = next
-	rec.RemainingRepetitions = remaining
-	rec.Active = active
-	if _, err := s.store.UpdateRecurrence(ctx, rec); err != nil {
+	updated := rec
+	updated.NextDate = next
+	updated.RemainingRepetitions = remaining
+	updated.Active = active
+	// Persist the transaction, balance deltas and schedule advance atomically.
+	// A concurrent run or stale edit fails the compare-and-swap check instead
+	// of creating a duplicate transaction for the same occurrence.
+	if err := s.store.ExecuteRecurrence(ctx, rec, updated, prep.lines, prep.deltas); err != nil {
 		return recurrenceRunResult{}, rec, err
 	}
+	rec = updated
+	s.emitTransactionCreated(ctx, prep)
 	s.dispatchEvent(ctx, "recurrence.executed", map[string]any{
 		"recurrence_id":         rec.ID,
 		"name":                  rec.Name,
-		"group_id":              result.GroupID,
+		"group_id":              prep.groupID,
 		"date":                  runDate.Format(time.RFC3339),
 		"next_date":             next.Format(time.RFC3339),
 		"remaining_repetitions": remaining,
@@ -208,8 +219,8 @@ func (s *Server) executeRecurrence(ctx context.Context, r *http.Request, rec dom
 		fmt.Sprintf("Created transaction of %s %s; next date %s", rec.Amount, rec.Currency, next.Format("2006-01-02")), "info")
 	_ = s.store.CreateAuditEntry(ctx, s.actor(r), "recurrence.executed", "recurrence", rec.ID, next.Format(time.RFC3339))
 	out := recurrenceRunResult{
-		RecurrenceID: rec.ID, Name: rec.Name, Date: runDate, GroupID: result.GroupID,
-		NextDate: next, RemainingRepetitions: remaining, Active: active, Transactions: result.Transactions,
+		RecurrenceID: rec.ID, Name: rec.Name, Date: runDate, GroupID: prep.groupID,
+		NextDate: next, RemainingRepetitions: remaining, Active: active, Transactions: prep.lines,
 	}
 	return out, rec, nil
 }
@@ -227,6 +238,10 @@ func (s *Server) runRecurrence(w http.ResponseWriter, r *http.Request) {
 	}
 	res, _, err := s.executeRecurrence(r.Context(), r, rec)
 	if err != nil {
+		if errors.Is(err, store.ErrRecurrenceConflict) {
+			writeErr(w, http.StatusConflict, errors.New("recurrence changed concurrently; retry"))
+			return
+		}
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}

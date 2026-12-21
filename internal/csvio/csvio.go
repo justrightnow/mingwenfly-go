@@ -254,9 +254,10 @@ func Import(r io.Reader) ([]domain.Transaction, error) {
 			return nil, err
 		}
 		groupID := uuid.NewString()
+		pairID := uuid.NewString()
 		for side := 0; side < 2; side++ {
 			out = append(out, domain.Transaction{
-				ID: uuid.NewString(), GroupID: groupID, Type: typ, SourceID: rec.SourceID, TargetID: rec.TargetID,
+				ID: uuid.NewString(), GroupID: groupID, PairID: pairID, Type: typ, SourceID: rec.SourceID, TargetID: rec.TargetID,
 				Amount: money, Description: rec.Description, Date: date, CategoryID: rec.CategoryID,
 				BudgetID: rec.BudgetID, Notes: rec.Notes, ExternalID: rec.ExternalID, Cleared: rec.Cleared, Reconciled: rec.Reconciled,
 				TagIDs: rec.Tags, CreatedAt: time.Now().UTC(),

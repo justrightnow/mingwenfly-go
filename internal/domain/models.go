@@ -151,6 +151,7 @@ type Recurrence struct {
 type Transaction struct {
 	ID           string            `json:"id"`
 	GroupID      string            `json:"group_id"`
+	PairID       string            `json:"pair_id,omitempty"`
 	Type         TransactionType   `json:"type"`
 	SourceID     string            `json:"source_id"`
 	TargetID     string            `json:"target_id"`
@@ -169,11 +170,20 @@ type Transaction struct {
 	CreatedAt    time.Time         `json:"created_at"`
 	UpdatedAt    time.Time         `json:"updated_at,omitempty"`
 	Links        []TransactionLink `json:"links,omitempty"`
+	// Deleted reports whether the journal line is soft-deleted. It is internal
+	// state and not serialized to API clients.
+	Deleted bool `json:"-"`
 }
 
 // PairKey identifies the two mirrored journal lines of one movement. Transaction
 // splits share a GroupID but have distinct PairKeys.
 func (t Transaction) PairKey() string {
+	if t.PairID != "" {
+		return "pair\x00" + t.PairID
+	}
+	// Legacy rows created before PairID existed fall back to the movement
+	// fields. Identical splits in the same group remain indistinguishable only
+	// for those historical rows.
 	return strings.Join([]string{
 		t.GroupID, string(t.Type), t.SourceID, t.TargetID,
 		t.Amount.Amount.String(), t.Amount.Currency, t.CategoryID, t.BudgetID, t.Description, t.Notes,

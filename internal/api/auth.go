@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/justrightnow/mingwenfly-go/internal/auth"
+	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
 
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
@@ -18,23 +21,16 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("email and password (at least 8 characters) are required"))
 		return
 	}
+	in.Email = strings.TrimSpace(in.Email)
 	hash, err := auth.HashPassword(in.Password)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	first := !s.store.HasUsers()
-	role := "user"
-	if first {
-		role = "admin"
-	}
-	id, err := s.store.CreateUser(r.Context(), in.Email, hash, role)
+	id, role, _, err := s.store.RegisterUser(r.Context(), in.Email, hash)
 	if err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
-	}
-	if first {
-		_ = s.store.ClaimUnownedData(r.Context(), id)
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "email": in.Email, "role": role})
 }
@@ -43,6 +39,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -53,19 +50,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, errors.New("invalid email or password"))
 		return
 	}
-	secret, totpEnabled, err := s.store.UserTOTP(r.Context(), userID)
+	required, ok, err := s.store.VerifyLoginTOTP(r.Context(), userID, in.Code, time.Now())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if totpEnabled {
-		var totpIn struct {
-			Code string `json:"code"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&totpIn); err != nil || !auth.VerifyTOTP(secret, totpIn.Code) {
-			writeErr(w, http.StatusUnauthorized, errors.New("invalid or missing TOTP code"))
-			return
-		}
+	if required && !ok {
+		writeErr(w, http.StatusUnauthorized, errors.New("invalid or missing TOTP code"))
+		return
 	}
 	token, err := auth.NewToken()
 	if err != nil {
@@ -142,7 +134,11 @@ func (s *Server) setupTOTP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if err := s.store.SetTOTPSecret(r.Context(), p.ID, secret, false); err != nil {
+	if err := s.store.SetupTOTPSecret(r.Context(), p.ID, secret); err != nil {
+		if errors.Is(err, store.ErrTOTPAlreadyEnabled) {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -162,13 +158,17 @@ func (s *Server) enableTOTP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	secret, _, err := s.store.UserTOTP(r.Context(), p.ID)
-	if err != nil || !auth.VerifyTOTP(secret, in.Code) {
-		writeErr(w, http.StatusBadRequest, errors.New("invalid TOTP code"))
+	enabled, err := s.store.EnableTOTP(r.Context(), p.ID, in.Code, time.Now())
+	if err != nil {
+		if errors.Is(err, store.ErrTOTPAlreadyEnabled) {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if err := s.store.SetTOTPSecret(r.Context(), p.ID, secret, true); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+	if !enabled {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid TOTP code"))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})

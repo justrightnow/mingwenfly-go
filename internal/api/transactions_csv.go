@@ -214,13 +214,18 @@ func (s *Server) importTransactions(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		tagIDs := make([]string, 0, len(rec.Tags))
+		var tagErr error
 		for _, name := range rec.Tags {
 			tagID, err := resolveTag(name, &summary.CreatedTags)
 			if err != nil {
-				summary.Errors = append(summary.Errors, map[string]any{"row": rec.Row, "error": err.Error()})
-				continue
+				tagErr = err
+				break
 			}
 			tagIDs = append(tagIDs, tagID)
+		}
+		if tagErr != nil {
+			summary.Errors = append(summary.Errors, map[string]any{"row": rec.Row, "error": tagErr.Error()})
+			continue
 		}
 		in := createTransactionRequest{
 			Type: typ, SourceID: sourceID, TargetID: targetID, Amount: rec.Amount,

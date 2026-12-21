@@ -116,8 +116,21 @@ func (s *Store) UpdateRuleGroup(ctx context.Context, g domain.RuleGroup) (domain
 	return g, err
 }
 
+func (s *Store) GetRuleGroup(ctx context.Context, id string) (domain.RuleGroup, error) {
+	var g domain.RuleGroup
+	var active int
+	err := s.queryRow(ctx, `SELECT id,name,description,active FROM rule_groups WHERE id=? AND owner_id=?`, id, s.owner(ctx)).Scan(&g.ID, &g.Name, &g.Description, &active)
+	g.Active = active != 0
+	return g, err
+}
+
 func (s *Store) DeleteRuleGroup(ctx context.Context, id string) error {
-	return s.exec(ctx, `DELETE FROM rule_groups WHERE id=? AND owner_id=?`, id, s.owner(ctx))
+	return s.withTx(ctx, func(tx *Store) error {
+		if err := tx.exec(ctx, `UPDATE rules SET rule_group_id=NULL WHERE owner_id=? AND rule_group_id=?`, s.owner(ctx), id); err != nil {
+			return err
+		}
+		return tx.exec(ctx, `DELETE FROM rule_groups WHERE id=? AND owner_id=?`, id, s.owner(ctx))
+	})
 }
 
 func (s *Store) ListRuleGroups(ctx context.Context) ([]domain.RuleGroup, error) {

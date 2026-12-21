@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -187,14 +188,17 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if strings.EqualFold(r.URL.Query().Get("delete_data"), "true") || r.URL.Query().Get("delete_data") == "1" {
-		if err := s.store.DeleteUserData(r.Context(), id); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
+	deleteData := strings.EqualFold(r.URL.Query().Get("delete_data"), "true") || r.URL.Query().Get("delete_data") == "1"
+	if err := s.store.DeleteUserAccount(r.Context(), id, deleteData); err != nil {
+		if strings.Contains(err.Error(), "last admin") {
+			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
-	}
-	if err := s.store.DeleteUser(r.Context(), id); err != nil {
-		writeErr(w, http.StatusNotFound, err)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

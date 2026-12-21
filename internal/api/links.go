@@ -35,12 +35,12 @@ func (s *Server) createTransactionLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	from, err := s.store.GetTransaction(r.Context(), in.FromID)
-	if err != nil {
+	if err != nil || from.Deleted {
 		writeErr(w, http.StatusBadRequest, errors.New("from_id transaction not found"))
 		return
 	}
 	to, err := s.store.GetTransaction(r.Context(), in.ToID)
-	if err != nil {
+	if err != nil || to.Deleted {
 		writeErr(w, http.StatusBadRequest, errors.New("to_id transaction not found"))
 		return
 	}
@@ -83,8 +83,8 @@ func (s *Server) listTransactionLinks(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getTransactionLinks(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if _, err := s.store.GetTransaction(r.Context(), id); err != nil {
-		writeErr(w, http.StatusNotFound, err)
+	if tx, err := s.store.GetTransaction(r.Context(), id); err != nil || tx.Deleted {
+		writeErr(w, http.StatusNotFound, errors.New("transaction not found"))
 		return
 	}
 	links, err := s.store.ListTransactionLinks(r.Context(), id, "")

@@ -24,6 +24,7 @@ var pgSchema string
 // Store persists finance data.
 type Store struct {
 	db          *sql.DB
+	tx          *sql.Tx
 	pg          bool
 	hasUsers    bool
 	requireAuth bool
@@ -78,7 +79,42 @@ func (s *Store) Close() {
 
 func (s *Store) exec(ctx context.Context, query string, args ...any) error {
 	query = s.bind(query)
+	if s.tx != nil {
+		_, err := s.tx.ExecContext(ctx, query, args...)
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+// withTx runs fn against a Store bound to one SQL transaction. Nested calls
+// reuse the active transaction. SQLite has a single connection, so this also
+// serializes concurrent writers there; Postgres callers additionally lock rows
+// with FOR UPDATE where read-modify-write invariants depend on it.
+func (s *Store) withTx(ctx context.Context, fn func(*Store) error) error {
+	if s.tx != nil {
+		return fn(s)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	bound := *s
+	bound.tx = tx
+	if err := fn(&bound); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// lockTable serializes rare schema-level user mutations on Postgres. SQLite
+// transactions already hold the single writer connection.
+func (s *Store) lockTable(ctx context.Context, table string) error {
+	if !s.pg {
+		return nil
+	}
+	_, err := s.tx.ExecContext(ctx, `LOCK TABLE `+table+` IN EXCLUSIVE MODE`)
 	return err
 }
 
@@ -172,6 +208,8 @@ func (s *Store) migrate(ctx context.Context) error {
 		{"notifications", "owner_id", "TEXT NOT NULL DEFAULT ''"},
 		{"transactions", "reconciled", "INTEGER NOT NULL DEFAULT 0"},
 		{"transaction_links", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"transactions", "pair_id", "TEXT NOT NULL DEFAULT ''"},
+		{"users", "totp_last_used", "BIGINT NOT NULL DEFAULT 0"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.column, c.ddl); err != nil {
@@ -247,10 +285,16 @@ func nullTime(t time.Time) any {
 }
 
 func (s *Store) query(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	if s.tx != nil {
+		return s.tx.QueryContext(ctx, s.bind(q), args...)
+	}
 	return s.db.QueryContext(ctx, s.bind(q), args...)
 }
 
 func (s *Store) queryRow(ctx context.Context, q string, args ...any) *sql.Row {
+	if s.tx != nil {
+		return s.tx.QueryRowContext(ctx, s.bind(q), args...)
+	}
 	return s.db.QueryRowContext(ctx, s.bind(q), args...)
 }
 

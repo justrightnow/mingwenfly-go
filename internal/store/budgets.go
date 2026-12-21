@@ -72,6 +72,32 @@ func (s *Store) UpdateBudget(ctx context.Context, b domain.BudgetLimit) (domain.
 	return b, err
 }
 
+// AdvanceBudgetPeriod updates only the rolled period and amount when the stored
+// end_date still matches oldEnd. It prevents a concurrent budget edit from
+// being overwritten by a stale rollover calculation.
+func (s *Store) AdvanceBudgetPeriod(ctx context.Context, b domain.BudgetLimit, oldEnd time.Time) (domain.BudgetLimit, bool, error) {
+	ok := false
+	err := s.withTx(ctx, func(tx *Store) error {
+		res, err := tx.tx.ExecContext(ctx, tx.bind(`UPDATE budgets SET amount=?,start_date=?,end_date=? WHERE id=? AND owner_id=? AND end_date=?`),
+			b.Amount, b.StartDate.Format(time.RFC3339), b.EndDate.Format(time.RFC3339), b.ID, s.owner(ctx), oldEnd.Format(time.RFC3339))
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		ok = n > 0
+		return nil
+	})
+	return b, ok, err
+}
+
 func (s *Store) DeleteBudget(ctx context.Context, id string) error {
-	return s.exec(ctx, `DELETE FROM budgets WHERE id=? AND owner_id=?`, id, s.owner(ctx))
+	return s.withTx(ctx, func(tx *Store) error {
+		if err := tx.exec(ctx, `UPDATE transactions SET budget_id=NULL WHERE owner_id=? AND budget_id=?`, s.owner(ctx), id); err != nil {
+			return err
+		}
+		return tx.exec(ctx, `DELETE FROM budgets WHERE id=? AND owner_id=?`, id, s.owner(ctx))
+	})
 }

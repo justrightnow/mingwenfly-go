@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"time"
 
@@ -81,27 +80,79 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	return out, rows.Err()
 }
 
-// UpdateUserRole changes a user's role.
+// UpdateUserRole changes a user's role atomically and refuses to demote the
+// last admin even under concurrent admin changes.
 func (s *Store) UpdateUserRole(ctx context.Context, id, role string) error {
 	if role != "admin" && role != "user" {
 		return errors.New("role must be admin or user")
 	}
-	return s.exec(ctx, `UPDATE users SET role=? WHERE id=?`, role, id)
+	return s.withTx(ctx, func(tx *Store) error {
+		if err := tx.lockTable(ctx, "users"); err != nil {
+			return err
+		}
+		query := `SELECT role FROM users WHERE id=?`
+		if tx.pg {
+			query += ` FOR UPDATE`
+		}
+		var current string
+		if err := tx.queryRow(ctx, query, id).Scan(&current); err != nil {
+			return err
+		}
+		if current == "admin" && role != "admin" {
+			var admins int
+			if err := tx.queryRow(ctx, `SELECT COUNT(*) FROM users WHERE role='admin'`).Scan(&admins); err != nil {
+				return err
+			}
+			if admins <= 1 {
+				return errors.New("cannot demote the last admin")
+			}
+		}
+		return tx.exec(ctx, `UPDATE users SET role=? WHERE id=?`, role, id)
+	})
 }
 
-// DeleteUser removes a user and revokes their tokens.
+// DeleteUser removes a user and revokes their tokens atomically.
 func (s *Store) DeleteUser(ctx context.Context, id string) error {
-	if err := s.exec(ctx, `DELETE FROM api_tokens WHERE user_id=?`, id); err != nil {
-		return err
-	}
-	res, err := s.db.ExecContext(ctx, s.bind(`DELETE FROM users WHERE id=?`), id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
+	return s.DeleteUserAccount(ctx, id, false)
+}
+
+// DeleteUserAccount removes a user, their tokens and optionally all owned data
+// in one transaction while enforcing the last-admin invariant.
+func (s *Store) DeleteUserAccount(ctx context.Context, id string, deleteData bool) error {
+	return s.withTx(ctx, func(tx *Store) error {
+		if err := tx.lockTable(ctx, "users"); err != nil {
+			return err
+		}
+		query := `SELECT role FROM users WHERE id=?`
+		if tx.pg {
+			query += ` FOR UPDATE`
+		}
+		var role string
+		if err := tx.queryRow(ctx, query, id).Scan(&role); err != nil {
+			return err
+		}
+		if role == "admin" {
+			var admins int
+			if err := tx.queryRow(ctx, `SELECT COUNT(*) FROM users WHERE role='admin'`).Scan(&admins); err != nil {
+				return err
+			}
+			if admins <= 1 {
+				return errors.New("cannot delete the last admin")
+			}
+		}
+		if deleteData {
+			if err := tx.DeleteUserData(ctx, id); err != nil {
+				return err
+			}
+		}
+		if err := tx.exec(ctx, `DELETE FROM api_tokens WHERE user_id=?`, id); err != nil {
+			return err
+		}
+		if err := tx.exec(ctx, `DELETE FROM users WHERE id=?`, id); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 // DeleteUserData removes all finance data owned by a user.

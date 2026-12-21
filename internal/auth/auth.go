@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -52,7 +53,8 @@ func Middleware(st Store, bootstrapEmail, bootstrapPassword string, bootstrapAll
 			// Demo bootstrap mode: email:password sent as a bearer token.
 			if bootstrapAllowed && strings.Contains(token, ":") {
 				parts := strings.SplitN(token, ":", 2)
-				if parts[0] == bootstrapEmail && parts[1] == bootstrapPassword {
+				if subtle.ConstantTimeCompare([]byte(parts[0]), []byte(bootstrapEmail)) == 1 &&
+					subtle.ConstantTimeCompare([]byte(parts[1]), []byte(bootstrapPassword)) == 1 {
 					ctx := context.WithValue(r.Context(), contextKey{}, Principal{ID: "bootstrap", Role: "admin"})
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
@@ -134,10 +136,11 @@ func GenerateTOTPSecret() (string, error) {
 	return string(out), nil
 }
 
-// VerifyTOTP validates a 6-digit authenticator code for the current 30s window.
-func VerifyTOTPAt(secret, code string, at time.Time) bool {
+// MatchTOTPAt returns the time-step counter when code matches the +/-1 window
+// around at. Callers persist the counter to reject replay of the same code.
+func MatchTOTPAt(secret, code string, at time.Time) (int64, bool) {
 	if secret == "" || len(code) != 6 {
-		return false
+		return 0, false
 	}
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 	key := make([]byte, 0, len(secret)*5/8)
@@ -145,7 +148,7 @@ func VerifyTOTPAt(secret, code string, at time.Time) bool {
 	for _, ch := range strings.ToUpper(secret) {
 		idx := strings.IndexByte(alphabet, byte(ch))
 		if idx < 0 {
-			return false
+			return 0, false
 		}
 		value = (value << 5) | idx
 		bits += 5
@@ -154,8 +157,10 @@ func VerifyTOTPAt(secret, code string, at time.Time) bool {
 			bits -= 8
 		}
 	}
-	for _, offset := range []int64{-1, 0, 1} {
-		counter := at.Unix()/30 + offset
+	base := at.Unix() / 30
+	for _, offset := range []int64{0, -1, 1} {
+		step := base + offset
+		counter := step
 		msg := make([]byte, 8)
 		for i := 7; i >= 0; i-- {
 			msg[i] = byte(counter)
@@ -164,12 +169,21 @@ func VerifyTOTPAt(secret, code string, at time.Time) bool {
 		mac := hmac.New(sha1.New, key)
 		_, _ = mac.Write(msg)
 		sum := mac.Sum(nil)
-		bin := int(sum[len(sum)-1]&0x0f)<<24 | int(sum[len(sum)-2])<<16 | int(sum[len(sum)-3])<<8 | int(sum[len(sum)-4])
+		// RFC 4226 dynamic truncation: the low nibble of the last byte selects
+		// the 4-byte window, and the high bit of that window is masked off.
+		start := int(sum[len(sum)-1] & 0x0f)
+		bin := int(sum[start]&0x7f)<<24 | int(sum[start+1])<<16 | int(sum[start+2])<<8 | int(sum[start+3])
 		if fmt.Sprintf("%06d", bin%1000000) == code {
-			return true
+			return step, true
 		}
 	}
-	return false
+	return 0, false
+}
+
+// VerifyTOTPAt validates a 6-digit authenticator code for the current 30s window.
+func VerifyTOTPAt(secret, code string, at time.Time) bool {
+	_, ok := MatchTOTPAt(secret, code, at)
+	return ok
 }
 
 func HashToken(token string) string {

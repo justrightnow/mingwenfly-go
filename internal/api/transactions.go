@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,24 +67,32 @@ type splitSpec struct {
 	TagIDs      []string
 }
 
-// createTransactionInternal is shared by the API, CSV import, and recurrences
-// so every path applies the same validation, rules, and balance updates.
-// Requests with splits create one balanced journal pair per split inside a
-// single transaction group.
-func (s *Server) createTransactionInternal(ctx context.Context, in createTransactionRequest) (transactionResult, int, error) {
+type preparedTransaction struct {
+	groupID   string
+	lines     []domain.Transaction
+	deltas    map[string]decimal.Decimal
+	specs     int
+	total     decimal.Decimal
+	budgetIDs map[string]bool
+}
+
+// prepareTransaction validates a request, applies active rules, and builds the
+// journal lines and net balance deltas without writing anything. Callers then
+// persist the prepared batch atomically (or together with a recurrence update).
+func (s *Server) prepareTransaction(ctx context.Context, in createTransactionRequest) (preparedTransaction, int, error) {
 	if !in.Type.Valid() {
-		return transactionResult{}, http.StatusBadRequest, errors.New("invalid transaction type")
+		return preparedTransaction{}, http.StatusBadRequest, errors.New("invalid transaction type")
 	}
 	date := time.Now().UTC()
 	var err error
 	if in.Date != "" {
 		date, err = time.Parse(time.RFC3339, in.Date)
 		if err != nil {
-			return transactionResult{}, http.StatusBadRequest, fmt.Errorf("invalid date: %w", err)
+			return preparedTransaction{}, http.StatusBadRequest, fmt.Errorf("invalid date: %w", err)
 		}
 	}
 	if len(in.Splits) == 1 {
-		return transactionResult{}, http.StatusBadRequest, errors.New("splits must contain at least 2 entries")
+		return preparedTransaction{}, http.StatusBadRequest, errors.New("splits must contain at least 2 entries")
 	}
 	specs := make([]splitSpec, 0, max(1, len(in.Splits)))
 	if len(in.Splits) >= 2 {
@@ -98,7 +107,7 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 			}
 			amount := strings.TrimSpace(sp.Amount)
 			if amount == "" {
-				return transactionResult{}, http.StatusBadRequest, fmt.Errorf("split %d: amount is required", i+1)
+				return preparedTransaction{}, http.StatusBadRequest, fmt.Errorf("split %d: amount is required", i+1)
 			}
 			currency := sp.Currency
 			if currency == "" {
@@ -106,7 +115,7 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 			}
 			money, err := domain.NewMoney(amount, currency)
 			if err != nil {
-				return transactionResult{}, http.StatusBadRequest, fmt.Errorf("split %d: %w", i+1, err)
+				return preparedTransaction{}, http.StatusBadRequest, fmt.Errorf("split %d: %w", i+1, err)
 			}
 			description := sp.Description
 			if description == "" {
@@ -137,7 +146,7 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 	} else {
 		money, err := domain.NewMoney(in.Amount, in.Currency)
 		if err != nil {
-			return transactionResult{}, http.StatusBadRequest, err
+			return preparedTransaction{}, http.StatusBadRequest, err
 		}
 		specs = append(specs, splitSpec{
 			SourceID: in.SourceID, TargetID: in.TargetID, Amount: money,
@@ -156,20 +165,21 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 	for i, sp := range specs {
 		src, err := s.store.GetAccount(ctx, sp.SourceID)
 		if err != nil {
-			return transactionResult{}, http.StatusBadRequest, errors.New("source account not found")
+			return preparedTransaction{}, http.StatusBadRequest, errors.New("source account not found")
 		}
 		target, err := s.store.GetAccount(ctx, sp.TargetID)
 		if err != nil {
-			return transactionResult{}, http.StatusBadRequest, errors.New("target account not found")
+			return preparedTransaction{}, http.StatusBadRequest, errors.New("target account not found")
 		}
 		if err := ledger.ValidateMovement(in.Type, src, target, sp.Amount.Amount, sp.Amount.Currency); err != nil {
 			if len(specs) > 1 {
-				return transactionResult{}, http.StatusBadRequest, fmt.Errorf("split %d: %w", i+1, err)
+				return preparedTransaction{}, http.StatusBadRequest, fmt.Errorf("split %d: %w", i+1, err)
 			}
-			return transactionResult{}, http.StatusBadRequest, err
+			return preparedTransaction{}, http.StatusBadRequest, err
 		}
+		pairID := uuid.NewString()
 		left := domain.Transaction{
-			ID: uuid.NewString(), GroupID: groupID, Type: in.Type, SourceID: sp.SourceID, TargetID: sp.TargetID,
+			ID: uuid.NewString(), GroupID: groupID, PairID: pairID, Type: in.Type, SourceID: sp.SourceID, TargetID: sp.TargetID,
 			Amount: sp.Amount, Description: sp.Description, Date: date, CategoryID: sp.CategoryID,
 			BudgetID: sp.BudgetID, TagIDs: sp.TagIDs, ExternalID: in.ExternalID, Notes: sp.Notes,
 			PiggyBankID: in.PiggyBankID, Cleared: in.Cleared, Reconciled: in.Reconciled, RecurrenceID: in.RecurrenceID, CreatedAt: now,
@@ -196,23 +206,19 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 			budgetIDs[left.BudgetID] = true
 		}
 	}
+	return preparedTransaction{groupID: groupID, lines: lines, deltas: deltas, specs: len(specs), total: total, budgetIDs: budgetIDs}, http.StatusCreated, nil
+}
 
-	if err := s.store.CreateTransactions(ctx, lines); err != nil {
-		return transactionResult{}, http.StatusInternalServerError, err
-	}
-	for accountID, delta := range deltas {
-		if err := s.store.UpdateBalance(ctx, accountID, delta); err != nil {
-			return transactionResult{}, http.StatusInternalServerError, err
-		}
-	}
-
-	first := lines[0]
+// emitTransactionCreated performs post-commit side effects shared by direct
+// transactions and recurrence execution.
+func (s *Server) emitTransactionCreated(ctx context.Context, prep preparedTransaction) {
+	first := prep.lines[0]
 	eventAmount := first.Amount.String()
-	if len(specs) > 1 {
-		eventAmount = total.StringFixed(2)
+	if prep.specs > 1 {
+		eventAmount = prep.total.StringFixed(2)
 	}
 	s.dispatchEvent(ctx, "transaction.created", map[string]any{
-		"group_id":    groupID,
+		"group_id":    prep.groupID,
 		"type":        string(first.Type),
 		"source_id":   first.SourceID,
 		"target_id":   first.TargetID,
@@ -222,30 +228,46 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 		"date":        first.Date.Format(time.RFC3339),
 		"category_id": first.CategoryID,
 		"budget_id":   first.BudgetID,
-		"splits":      len(specs),
+		"splits":      prep.specs,
 	})
-	if len(budgetIDs) > 0 {
-		if txs, err := s.store.ListTransactions(ctx); err == nil {
-			for budgetID := range budgetIDs {
-				budget, err := s.store.GetBudget(ctx, budgetID)
-				if err != nil {
-					continue
-				}
-				budget = s.rolloverBudget(ctx, budget)
-				usage := computeBudgetUsage(budget, txs, budget.StartDate, budget.EndDate)
-				if !usage.OverBudget {
-					continue
-				}
-				message := fmt.Sprintf("Budget %q spent %s of %s (%.1f%%)", budget.Name, usage.Spent, budget.Amount, usage.Percent)
-				s.createNotification(ctx, "Budget exceeded: "+budget.Name, message, "warning")
-				s.dispatchEvent(ctx, "budget.over_budget", map[string]any{
-					"budget_id": budget.ID, "name": budget.Name, "amount": budget.Amount,
-					"spent": usage.Spent, "remaining": usage.Remaining, "percent": usage.Percent,
-				})
+	if len(prep.budgetIDs) == 0 {
+		return
+	}
+	if txs, err := s.store.ListTransactions(ctx); err == nil {
+		for budgetID := range prep.budgetIDs {
+			budget, err := s.store.GetBudget(ctx, budgetID)
+			if err != nil {
+				continue
 			}
+			budget = s.rolloverBudget(ctx, budget)
+			usage := computeBudgetUsage(budget, txs, budget.StartDate, budget.EndDate)
+			if !usage.OverBudget {
+				continue
+			}
+			message := fmt.Sprintf("Budget %q spent %s of %s (%.1f%%)", budget.Name, usage.Spent, budget.Amount, usage.Percent)
+			s.createNotification(ctx, "Budget exceeded: "+budget.Name, message, "warning")
+			s.dispatchEvent(ctx, "budget.over_budget", map[string]any{
+				"budget_id": budget.ID, "name": budget.Name, "amount": budget.Amount,
+				"spent": usage.Spent, "remaining": usage.Remaining, "percent": usage.Percent,
+			})
 		}
 	}
-	return transactionResult{Transactions: lines, GroupID: groupID}, http.StatusCreated, nil
+}
+
+// createTransactionInternal is shared by the API, CSV import, and recurrences
+// so every path applies the same validation, rules, and balance updates.
+// Requests with splits create one balanced journal pair per split inside a
+// single transaction group.
+func (s *Server) createTransactionInternal(ctx context.Context, in createTransactionRequest) (transactionResult, int, error) {
+	prep, status, err := s.prepareTransaction(ctx, in)
+	if err != nil {
+		return transactionResult{}, status, err
+	}
+	if err := s.store.CreateTransactionsWithBalances(ctx, prep.lines, prep.deltas); err != nil {
+		return transactionResult{}, http.StatusInternalServerError, err
+	}
+	s.emitTransactionCreated(ctx, prep)
+	return transactionResult{Transactions: prep.lines, GroupID: prep.groupID}, http.StatusCreated, nil
 }
 
 func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
@@ -265,8 +287,8 @@ func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getTransaction(w http.ResponseWriter, r *http.Request) {
 	tx, err := s.store.GetTransaction(r.Context(), chi.URLParam(r, "id"))
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+	if err != nil || tx.Deleted {
+		writeErr(w, http.StatusNotFound, errors.New("transaction not found"))
 		return
 	}
 	if links, err := s.store.ListTransactionLinks(r.Context(), tx.ID, ""); err == nil {
@@ -287,8 +309,8 @@ type transactionUpdateRequest struct {
 
 func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
 	tx, err := s.store.GetTransaction(r.Context(), chi.URLParam(r, "id"))
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+	if err != nil || tx.Deleted {
+		writeErr(w, http.StatusNotFound, errors.New("transaction not found"))
 		return
 	}
 	oldPairKey := tx.PairKey()
@@ -321,29 +343,16 @@ func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
 	if in.TagIDs != nil {
 		tx.TagIDs = *in.TagIDs
 	}
-	all, err := s.store.ListTransactions(r.Context())
+	// Update the selected movement pair (both mirrored lines) atomically.
+	// Other splits in the same group keep their own metadata.
+	count, err := s.store.UpdateTransactionPair(r.Context(), tx.GroupID, oldPairKey, tx, in.TagIDs != nil)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	// Update the selected movement pair (both mirrored lines). Other splits in
-	// the same group keep their own metadata.
-	for _, line := range all {
-		if line.GroupID != tx.GroupID || line.PairKey() != oldPairKey {
-			continue
-		}
-		line.Description, line.CategoryID, line.BudgetID = tx.Description, tx.CategoryID, tx.BudgetID
-		line.Notes, line.Cleared, line.Reconciled = tx.Notes, tx.Cleared, tx.Reconciled
-		if err := s.store.UpdateTransactionMetadata(r.Context(), line); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		if in.TagIDs != nil {
-			if err := s.store.ReplaceTransactionTags(r.Context(), line.ID, tx.TagIDs); err != nil {
-				writeErr(w, http.StatusInternalServerError, err)
-				return
-			}
-		}
+	if count == 0 {
+		writeErr(w, http.StatusNotFound, errors.New("transaction not found"))
+		return
 	}
 	updated, err := s.store.GetTransaction(r.Context(), tx.ID)
 	if err != nil {
@@ -359,8 +368,8 @@ func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) reconcileTransaction(w http.ResponseWriter, r *http.Request) {
 	tx, err := s.store.GetTransaction(r.Context(), chi.URLParam(r, "id"))
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err)
+	if err != nil || tx.Deleted {
+		writeErr(w, http.StatusNotFound, errors.New("transaction not found"))
 		return
 	}
 	var in struct {
@@ -407,6 +416,10 @@ func (s *Server) deleteTransaction(w http.ResponseWriter, r *http.Request) {
 func (s *Server) restoreTransaction(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if err := s.store.RestoreTransaction(r.Context(), id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, errors.New("transaction not found"))
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

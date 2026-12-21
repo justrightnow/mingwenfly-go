@@ -114,9 +114,10 @@ func (s *Server) deliverWebhook(ctx context.Context, hook domain.Webhook, event 
 	if err != nil {
 		delivery.Error = err.Error()
 	}
-	saved, saveErr := s.store.CreateWebhookDelivery(ctx, delivery)
+	persistCtx := context.WithoutCancel(ctx)
+	saved, saveErr := s.store.CreateWebhookDelivery(persistCtx, delivery)
 	if err != nil {
-		_, _ = s.store.CreateNotification(ctx, domain.Notification{
+		_, _ = s.store.CreateNotification(persistCtx, domain.Notification{
 			Title:   "Webhook delivery failed",
 			Message: fmt.Sprintf("%s to %s failed after %d attempt(s): %s", event, hook.URL, attempts, err.Error()),
 			Type:    "error",
@@ -372,9 +373,10 @@ func (s *Server) redeliverWebhook(w http.ResponseWriter, r *http.Request) {
 	if sendErr != nil {
 		next.Error = sendErr.Error()
 	}
-	saved, saveErr := s.store.CreateWebhookDelivery(r.Context(), next)
+	persistCtx := context.WithoutCancel(r.Context())
+	saved, saveErr := s.store.CreateWebhookDelivery(persistCtx, next)
 	if sendErr != nil {
-		s.createNotification(r.Context(), "Webhook delivery failed",
+		s.createNotification(persistCtx, "Webhook delivery failed",
 			fmt.Sprintf("Redelivery of %s to %s failed: %s", delivery.Event, hook.URL, sendErr.Error()), "error")
 	}
 	if saveErr != nil {

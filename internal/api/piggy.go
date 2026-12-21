@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,39 +65,14 @@ func (s *Server) piggyBankMove(w http.ResponseWriter, r *http.Request, deposit b
 		writeErr(w, http.StatusBadRequest, errors.New("amount must be a positive decimal"))
 		return
 	}
-	banks, err := s.store.ListPiggyBanks(r.Context())
+	// The store updates the linked account balance and the reservation in one
+	// SQL transaction so concurrent moves cannot lose updates or go negative.
+	out, err := s.store.MovePiggyBank(r.Context(), id, deposit, delta)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	var bank *domain.PiggyBank
-	for i := range banks {
-		if banks[i].ID == id {
-			bank = &banks[i]
-			break
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, errors.New("piggy bank not found"))
+			return
 		}
-	}
-	if bank == nil {
-		writeErr(w, http.StatusNotFound, errors.New("piggy bank not found"))
-		return
-	}
-	// A piggy bank is a reservation inside its linked account. Deposits move
-	// funds from the account to the reservation; withdrawals release them back.
-	accountDelta := delta.Neg()
-	if !deposit {
-		accountDelta = delta
-	}
-	if err := s.store.UpdateBalance(r.Context(), bank.AccountID, accountDelta); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	signed := delta
-	if !deposit {
-		signed = delta.Neg()
-	}
-	out, err := s.store.UpdatePiggyBankAmount(r.Context(), id, signed)
-	if err != nil {
-		_ = s.store.UpdateBalance(r.Context(), bank.AccountID, accountDelta.Neg())
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}

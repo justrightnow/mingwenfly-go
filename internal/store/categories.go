@@ -66,7 +66,15 @@ func (s *Store) UpdateCategory(ctx context.Context, c domain.Category) (domain.C
 }
 
 func (s *Store) DeleteCategory(ctx context.Context, id string) error {
-	return s.exec(ctx, `DELETE FROM categories WHERE id=? AND owner_id=?`, id, s.owner(ctx))
+	return s.withTx(ctx, func(tx *Store) error {
+		if err := tx.exec(ctx, `UPDATE transactions SET category_id=NULL WHERE owner_id=? AND category_id=?`, s.owner(ctx), id); err != nil {
+			return err
+		}
+		if err := tx.exec(ctx, `UPDATE recurrences SET category_id=NULL WHERE owner_id=? AND category_id=?`, s.owner(ctx), id); err != nil {
+			return err
+		}
+		return tx.exec(ctx, `DELETE FROM categories WHERE id=? AND owner_id=?`, id, s.owner(ctx))
+	})
 }
 
 func (s *Store) GetTag(ctx context.Context, id string) (domain.Tag, error) {
@@ -80,8 +88,10 @@ func (s *Store) UpdateTag(ctx context.Context, t domain.Tag) (domain.Tag, error)
 }
 
 func (s *Store) DeleteTag(ctx context.Context, id string) error {
-	if err := s.exec(ctx, `DELETE FROM transaction_tags WHERE tag_id=?`, id); err != nil {
-		return err
-	}
-	return s.exec(ctx, `DELETE FROM tags WHERE id=? AND owner_id=?`, id, s.owner(ctx))
+	return s.withTx(ctx, func(tx *Store) error {
+		if err := tx.exec(ctx, `DELETE FROM transaction_tags WHERE tag_id=? AND transaction_id IN (SELECT id FROM transactions WHERE owner_id=?)`, id, s.owner(ctx)); err != nil {
+			return err
+		}
+		return tx.exec(ctx, `DELETE FROM tags WHERE id=? AND owner_id=?`, id, s.owner(ctx))
+	})
 }

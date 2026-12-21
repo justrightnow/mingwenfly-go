@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/hmac"
 	"crypto/sha1"
+	"encoding/binary"
 	"fmt"
 	"testing"
 	"time"
@@ -22,8 +23,24 @@ func TestTOTP(t *testing.T) {
 	}
 }
 
-// referenceTOTP computes a code using the same RFC 6238 algorithm so the test
-// does not merely compare the implementation with itself.
+// RFC 6238 Appendix B test vector (SHA-1, 6-digit truncation of 94287082).
+func TestVerifyTOTPAtRFC6238Vector(t *testing.T) {
+	const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" // base32("12345678901234567890")
+	at := time.Unix(59, 0)
+	step, ok := MatchTOTPAt(secret, "287082", at)
+	if !ok || step != 1 {
+		t.Fatalf("expected RFC 6238 code 287082 at step 1, got step=%d ok=%v", step, ok)
+	}
+	if VerifyTOTPAt(secret, "000000", at) {
+		t.Fatal("unexpected code verified")
+	}
+	if VerifyTOTPAt(secret, "287082", at.Add(5*time.Minute)) {
+		t.Fatal("stale code must not verify outside the +/-1 window")
+	}
+}
+
+// referenceTOTP computes a code using the RFC 6238 dynamic truncation algorithm
+// so the test does not merely compare the implementation with itself.
 func referenceTOTP(t *testing.T, secret string, at time.Time) string {
 	t.Helper()
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
@@ -32,9 +49,9 @@ func referenceTOTP(t *testing.T, secret string, at time.Time) string {
 	for i := 0; i < len(secret); i++ {
 		ch := secret[i]
 		idx := 0
-		for i := range alphabet {
-			if alphabet[i] == ch {
-				idx = i
+		for j := range alphabet {
+			if alphabet[j] == ch {
+				idx = j
 				break
 			}
 		}
@@ -45,14 +62,11 @@ func referenceTOTP(t *testing.T, secret string, at time.Time) string {
 			bits -= 8
 		}
 	}
-	msg := make([]byte, 8)
-	counter := at.Unix() / 30
-	for i := 7; i >= 0; i-- {
-		msg[i] = byte(counter)
-		counter >>= 8
-	}
-	mac := hmacSHA1(key, msg)
-	bin := int(mac[19]&0x0f)<<24 | int(mac[18])<<16 | int(mac[17])<<8 | int(mac[16])
+	var msg [8]byte
+	binary.BigEndian.PutUint64(msg[:], uint64(at.Unix()/30))
+	mac := hmacSHA1(key, msg[:])
+	offset := mac[len(mac)-1] & 0x0f
+	bin := binary.BigEndian.Uint32(mac[offset:offset+4]) & 0x7fffffff
 	return fmt.Sprintf("%06d", bin%1000000)
 }
 

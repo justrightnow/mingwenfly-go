@@ -21,9 +21,9 @@ type ruleRequest struct {
 	ActionValue    string               `json:"action_value"`
 	Enabled        *bool                `json:"enabled"`
 	Priority       int                  `json:"priority"`
-	RuleGroupID    string               `json:"rule_group_id"`
-	StopProcessing bool                 `json:"stop_processing"`
-	AnyTrigger     bool                 `json:"any_trigger"`
+	RuleGroupID    *string              `json:"rule_group_id"`
+	StopProcessing *bool                `json:"stop_processing"`
+	AnyTrigger     *bool                `json:"any_trigger"`
 	Triggers       []domain.RuleTrigger `json:"triggers"`
 	Actions        []domain.RuleAction  `json:"actions"`
 }
@@ -72,14 +72,14 @@ func (in ruleRequest) toRule(base domain.Rule) domain.Rule {
 	if in.Priority != 0 {
 		out.Priority = in.Priority
 	}
-	if in.RuleGroupID != "" {
-		out.RuleGroupID = in.RuleGroupID
+	if in.RuleGroupID != nil {
+		out.RuleGroupID = strings.TrimSpace(*in.RuleGroupID)
 	}
-	if in.StopProcessing {
-		out.StopProcessing = true
+	if in.StopProcessing != nil {
+		out.StopProcessing = *in.StopProcessing
 	}
-	if in.AnyTrigger {
-		out.AnyTrigger = true
+	if in.AnyTrigger != nil {
+		out.AnyTrigger = *in.AnyTrigger
 	}
 	return rules.Normalize(out)
 }
@@ -201,13 +201,29 @@ func (s *Server) listRuleGroups(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateRuleGroup(w http.ResponseWriter, r *http.Request) {
-	var in domain.RuleGroup
+	id := chi.URLParam(r, "id")
+	current, err := s.store.GetRuleGroup(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	var in struct {
+		Name        string  `json:"name"`
+		Description *string `json:"description"`
+		Active      *bool   `json:"active"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" {
 		writeErr(w, http.StatusBadRequest, errors.New("name is required"))
 		return
 	}
-	in.ID = chi.URLParam(r, "id")
-	out, err := s.store.UpdateRuleGroup(r.Context(), in)
+	current.Name = in.Name
+	if in.Description != nil {
+		current.Description = *in.Description
+	}
+	if in.Active != nil {
+		current.Active = *in.Active
+	}
+	out, err := s.store.UpdateRuleGroup(r.Context(), current)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -372,6 +388,7 @@ func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
 		if in.DryRun {
 			continue
 		}
+		changedLines := make([]domain.Transaction, 0, len(lines))
 		for _, line := range lines {
 			line.Description = updated.Description
 			line.CategoryID = updated.CategoryID
@@ -379,16 +396,13 @@ func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
 			line.Notes = updated.Notes
 			line.Cleared = updated.Cleared
 			line.TagIDs = append([]string(nil), updated.TagIDs...)
-			if err := s.store.UpdateTransactionMetadata(r.Context(), line); err != nil {
-				writeErr(w, http.StatusInternalServerError, err)
-				return
-			}
-			if err := s.store.ReplaceTransactionTags(r.Context(), line.ID, line.TagIDs); err != nil {
-				writeErr(w, http.StatusInternalServerError, err)
-				return
-			}
-			updatedLines++
+			changedLines = append(changedLines, line)
 		}
+		if err := s.store.UpdateTransactionLines(r.Context(), changedLines, true); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		updatedLines += len(changedLines)
 		updatedGroups++
 	}
 	if !in.DryRun && updatedGroups > 0 {
