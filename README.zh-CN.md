@@ -173,6 +173,22 @@ curl http://localhost:8080/api/v1/accounts
 | `WEBHOOK_SECRET` | 空 | 通过 `X-Webhook-Secret` 请求头发送 |
 | `UPLOAD_DIR` | `data/uploads` | 附件存储目录 |
 
+## 发布版本
+
+预编译压缩包（Linux / macOS / Windows，amd64 与 arm64）发布在
+[GitHub Releases](https://github.com/justrightnow/mingwenfly-go/releases)。压缩包内包含
+`mingwenfly` 二进制、构建好的前端 `web/dist`、环境变量示例与许可证。
+
+```bash
+tar -xzf mingwenfly_vX.Y.Z_linux_amd64.tar.gz
+cd mingwenfly_vX.Y.Z_linux_amd64
+cp .env.example .env
+./mingwenfly --version
+./mingwenfly
+```
+
+`GET /healthz` 会返回当前运行版本，Docker 镜像同样内置构建好的前端。
+
 ## 部署
 
 使用 Docker Compose：

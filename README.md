@@ -88,6 +88,24 @@ curl http://localhost:8080/api/v1/accounts
 | `WEBHOOK_SECRET` | empty | Value sent in `X-Webhook-Secret` header |
 | `UPLOAD_DIR` | `data/uploads` | Attachment storage directory |
 
+## Releases
+
+Prebuilt archives for Linux, macOS and Windows (amd64/arm64) are attached to
+[GitHub Releases](https://github.com/justrightnow/mingwenfly-go/releases). Each
+archive contains the `mingwenfly` binary, the built web UI (`web/dist`), the
+example environment file and the license.
+
+```bash
+tar -xzf mingwenfly_vX.Y.Z_linux_amd64.tar.gz
+cd mingwenfly_vX.Y.Z_linux_amd64
+cp .env.example .env
+./mingwenfly --version
+./mingwenfly
+```
+
+`GET /healthz` reports the running version, and the Docker image embeds the
+built frontend as well.
+
 ## Deployment
 
 Build the container and start it with Docker Compose:

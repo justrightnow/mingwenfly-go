@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -20,7 +22,17 @@ import (
 	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
 
+// version is injected at build time via -ldflags "-X main.version=vX.Y.Z".
+var version = "dev"
+
 func main() {
+	showVersion := flag.Bool("version", false, "print version and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Printf("mingwenfly-go %s\n", version)
+		return
+	}
+
 	_ = godotenv.Load()
 	cfg := config.Load()
 
@@ -32,6 +44,7 @@ func main() {
 	defer st.Close()
 
 	apiServer := api.New(st).
+		WithVersion(version).
 		WithWebhook(&notify.Webhook{URL: cfg.WebhookURL, Secret: cfg.WebhookSecret}).
 		WithBootstrapAuth(cfg.BootstrapEmail, cfg.BootstrapPassword).
 		WithUploadDir(cfg.UploadDir)
@@ -59,7 +72,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("mingwenfly-go listening on %s (db=%s)", srv.Addr, cfg.DBDriver)
+		log.Printf("mingwenfly-go %s listening on %s (db=%s)", version, srv.Addr, cfg.DBDriver)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("serve: %v", err)
 		}

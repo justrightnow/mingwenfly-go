@@ -39,10 +39,19 @@ type Server struct {
 	bootstrapEmail    string
 	bootstrapPassword string
 	uploadDir         string
+	version           string
 }
 
 func New(s *store.Store) *Server {
-	return &Server{store: s, webhook: &notify.Webhook{}, authStore: s, uploadDir: "data/uploads"}
+	return &Server{store: s, webhook: &notify.Webhook{}, authStore: s, uploadDir: "data/uploads", version: "dev"}
+}
+
+// WithVersion sets the build version reported by /healthz.
+func (s *Server) WithVersion(version string) *Server {
+	if version != "" {
+		s.version = version
+	}
+	return s
 }
 
 func (s *Server) WithWebhook(w *notify.Webhook) *Server {
@@ -73,7 +82,9 @@ func (s *Server) Router() http.Handler {
 	r.Use(middleware.Recoverer)
 	r.Use(cors)
 
-	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]string{"status": "ok", "version": s.version})
+	})
 	r.Route("/api/v1", func(r chi.Router) {
 		var authMiddleware func(http.Handler) http.Handler
 		if s.authEnabled() {

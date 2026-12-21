@@ -2,6 +2,7 @@
 
 Base path: `/api/v1`
 
+- `GET /healthz` — health check returning `status` and running `version`
 - `GET /meta/types` — supported account and transaction types
 - `POST /accounts` — create account
 - `GET /accounts` — list accounts

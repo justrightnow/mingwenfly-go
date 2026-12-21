@@ -1,0 +1,80 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Test
+        run: |
+          go test ./...
+          go vet ./...
+
+      - name: Build frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build release archives
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          command -v zip >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y zip)
+          rm -rf dist
+          mkdir -p dist
+          targets=(
+            "linux amd64 tar.gz"
+            "linux arm64 tar.gz"
+            "darwin amd64 tar.gz"
+            "darwin arm64 tar.gz"
+            "windows amd64 zip"
+          )
+          for target in "${targets[@]}"; do
+            read -r GOOS GOARCH FORMAT <<< "$target"
+            NAME="mingwenfly_${VERSION}_${GOOS}_${GOARCH}"
+            BIN="mingwenfly"
+            if [ "$GOOS" = "windows" ]; then BIN="mingwenfly.exe"; fi
+            OUT="dist/${NAME}"
+            mkdir -p "${OUT}/web"
+            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -trimpath \
+              -ldflags "-s -w -X main.version=${VERSION}" -o "${OUT}/${BIN}" ./cmd/server
+            cp -R web/dist "${OUT}/web/dist"
+            cp README.md README.zh-CN.md LICENSE .env.example "${OUT}/"
+            if [ "$FORMAT" = "zip" ]; then
+              (cd dist && zip -qr "${NAME}.zip" "${NAME}")
+            else
+              tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+            fi
+            rm -rf "$OUT"
+          done
+          (cd dist && sha256sum *.tar.gz *.zip > checksums.txt)
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/*.tar.gz dist/*.zip dist/checksums.txt \
+            --title "mingwenfly-go ${{ github.ref_name }}" \
+            --generate-notes
