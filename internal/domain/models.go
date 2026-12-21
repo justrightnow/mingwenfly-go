@@ -144,7 +144,8 @@ type Recurrence struct {
 	RemainingRepetitions int             `json:"remaining_repetitions"`
 }
 
-// Transaction is one balanced journal line. A group of two lines forms a complete movement.
+// Transaction is one balanced journal line. A group of one or more mirrored pairs
+// of lines forms a complete movement; splits add multiple pairs to the same group.
 type Transaction struct {
 	ID           string            `json:"id"`
 	GroupID      string            `json:"group_id"`

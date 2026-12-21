@@ -126,7 +126,6 @@ func (s *Server) Router() http.Handler {
 		r.Get("/piggy-banks", s.listPiggyBanks)
 		r.Post("/piggy-banks/{id}/deposit", s.piggyBankDeposit)
 		r.Post("/piggy-banks/{id}/withdraw", s.piggyBankWithdraw)
-		r.Delete("/accounts/{id}", s.deleteAccount)
 		r.Post("/categories", s.createCategory)
 		r.Get("/categories", s.listCategories)
 		r.Get("/categories/{id}", s.getCategory)
@@ -155,6 +154,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/transactions/{id}/links", s.getTransactionLinks)
 		r.Post("/transaction-links", s.createTransactionLink)
 		r.Get("/transaction-links", s.listTransactionLinks)
+		r.Get("/transaction-links/{id}", s.getTransactionLink)
 		r.Delete("/transaction-links/{id}", s.deleteTransactionLink)
 		r.Post("/rules", s.createRule)
 		r.Get("/rules", s.listRules)
@@ -1536,19 +1536,6 @@ type createTransactionRequest struct {
 	Reconciled   bool                      `json:"reconciled"`
 	RecurrenceID string                    `json:"recurrence_id"`
 	Splits       []transactionSplitRequest `json:"splits"`
-}
-
-type transactionInput struct {
-	Type        domain.TransactionType
-	SourceID    string
-	TargetID    string
-	Amount      string
-	Currency    string
-	Description string
-	Date        time.Time
-	CategoryID  string
-	BudgetID    string
-	TagIDs      []string
 }
 
 type transactionResult struct {

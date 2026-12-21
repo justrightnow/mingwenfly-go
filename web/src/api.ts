@@ -229,11 +229,6 @@ export interface Notification {
   created_at: string;
 }
 
-export interface MetaTypes {
-  account_types: AccountType[];
-  transaction_types: TransactionType[];
-}
-
 export interface TransactionFilters {
   account_id?: string;
   type?: string;
@@ -351,8 +346,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
-
-  metaTypes: () => request<MetaTypes>('/meta/types'),
 
   accounts: () => list<Account>('/accounts'),
   createAccount: (input: Partial<Account>) =>

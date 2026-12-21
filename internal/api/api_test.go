@@ -1787,6 +1787,13 @@ func TestTransactionLinksReconcileAndUpdate(t *testing.T) {
 	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transaction-links", linkBody(first[0].ID, second[0].ID, "refund")); w.Code != 409 {
 		t.Fatalf("duplicate link should be 409: %d %s", w.Code, w.Body.String())
 	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/transaction-links/"+link.ID, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"link_type":"refund"`) {
+		t.Fatalf("get link: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(t, s.Router(), http.MethodGet, "/api/v1/transaction-links/missing", ""); w.Code != 404 {
+		t.Fatalf("missing link should be 404: %d %s", w.Code, w.Body.String())
+	}
 	w = request(t, s.Router(), http.MethodGet, "/api/v1/transactions/"+first[0].ID+"/links", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"link_type":"refund"`) {
 		t.Fatalf("transaction links: %d %s", w.Code, w.Body.String())
@@ -1805,6 +1812,9 @@ func TestTransactionLinksReconcileAndUpdate(t *testing.T) {
 	w = request(t, s.Router(), http.MethodGet, "/api/v1/transactions/"+first[0].ID+"/links", "")
 	if strings.Contains(w.Body.String(), link.ID) {
 		t.Fatalf("link still present: %s", w.Body.String())
+	}
+	if w := request(t, s.Router(), http.MethodGet, "/api/v1/transaction-links/"+link.ID, ""); w.Code != 404 {
+		t.Fatalf("deleted link should be 404: %d %s", w.Code, w.Body.String())
 	}
 }
 

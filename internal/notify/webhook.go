@@ -25,12 +25,6 @@ type DeliveryResult struct {
 	DurationMS   int64
 }
 
-// Send posts a signed payload to the configured webhook URL.
-func (w *Webhook) Send(ctx context.Context, event string, payload any) error {
-	_, err := w.SendWithResult(ctx, event, payload)
-	return err
-}
-
 // SendWithResult posts a signed payload and returns delivery details.
 func (w *Webhook) SendWithResult(ctx context.Context, event string, payload any) (DeliveryResult, error) {
 	if w.URL == "" {

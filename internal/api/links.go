@@ -94,6 +94,15 @@ func (s *Server) getTransactionLinks(w http.ResponseWriter, r *http.Request) {
 	writeListJSON(w, links, len(links))
 }
 
+func (s *Server) getTransactionLink(w http.ResponseWriter, r *http.Request) {
+	link, err := s.store.GetTransactionLink(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, link)
+}
+
 func (s *Server) deleteTransactionLink(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if _, err := s.store.GetTransactionLink(r.Context(), id); err != nil {

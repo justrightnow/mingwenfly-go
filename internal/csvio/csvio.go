@@ -235,7 +235,7 @@ func recordDate(raw string) (time.Time, error) {
 	return time.Parse("2006-01-02", raw)
 }
 
-// Import reads transactions from CSV and emits two journal lines per row.
+// Import reads transactions from CSV and emits a mirrored pair of journal lines per row.
 // Prefer Parse when resolving accounts/categories by name.
 func Import(r io.Reader) ([]domain.Transaction, error) {
 	records, err := Parse(r)
@@ -290,9 +290,4 @@ func Export(w io.Writer, txs []domain.Transaction) error {
 	}
 	cw.Flush()
 	return cw.Error()
-}
-
-// ParseAmount is useful for tests and CLI tooling.
-func ParseAmount(s string) (decimal.Decimal, error) {
-	return decimal.NewFromString(s)
 }
