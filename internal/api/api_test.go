@@ -330,3 +330,80 @@ func TestPiggyBankAndAuditLog(t *testing.T) {
 		t.Fatalf("audit log: %d %s", audit.Code, audit.Body.String())
 	}
 }
+
+func TestCRUDEndpointsAndTransactionFilters(t *testing.T) {
+	s, st := newTestServer(t)
+	h := s.Router()
+
+	account, err := st.CreateAccount(context.Background(), domain.Account{Name: "checking", Type: domain.AccountAsset, Currency: "CNY", IncludeNetWorth: true, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := request(t, h, http.MethodPut, "/api/v1/accounts/"+account.ID, `{"name":"checking-2","type":"asset","currency":"CNY","initial_balance":"0","include_net_worth":true,"active":true}`)
+	if updated.Code != 200 || !strings.Contains(updated.Body.String(), "checking-2") {
+		t.Fatalf("update account: %d %s", updated.Code, updated.Body.String())
+	}
+
+	catCreated := request(t, h, http.MethodPost, "/api/v1/categories", `{"name":"food"}`)
+	var cat domain.Category
+	if err := json.Unmarshal(catCreated.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, h, http.MethodPut, "/api/v1/categories/"+cat.ID, `{"name":"groceries"}`); w.Code != 200 {
+		t.Fatalf("update category: %d %s", w.Code, w.Body.String())
+	}
+
+	tagCreated := request(t, h, http.MethodPost, "/api/v1/tags", `{"name":"weekend"}`)
+	var tag domain.Tag
+	if err := json.Unmarshal(tagCreated.Body.Bytes(), &tag); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, h, http.MethodPut, "/api/v1/tags/"+tag.ID, `{"name":"market"}`); w.Code != 200 {
+		t.Fatalf("update tag: %d %s", w.Code, w.Body.String())
+	}
+
+	txBody := `{"type":"withdrawal","source_id":"` + account.ID + `","target_id":"` + account.ID + `","amount":"4.00","currency":"CNY","date":"2026-03-05T00:00:00Z","category_id":"` + cat.ID + `","tag_ids":["` + tag.ID + `"]}`
+	if w := request(t, h, http.MethodPost, "/api/v1/transactions", txBody); w.Code != 201 {
+		t.Fatalf("create tx: %d %s", w.Code, w.Body.String())
+	}
+	filtered := request(t, h, http.MethodGet, "/api/v1/transactions?account_id="+account.ID+"&type=withdrawal&category_id="+cat.ID+"&tag_id="+tag.ID+"&date_from=2026-03-01&date_to=2026-03-31&limit=1", "")
+	var lines []domain.Transaction
+	if err := json.Unmarshal(filtered.Body.Bytes(), &lines); err != nil || len(lines) != 1 {
+		t.Fatalf("filter transactions: %d %s %v", filtered.Code, filtered.Body.String(), err)
+	}
+	noMatch := request(t, h, http.MethodGet, "/api/v1/transactions?date_from=2026-04-01", "")
+	if !strings.Contains(noMatch.Body.String(), "[]") {
+		t.Fatalf("unexpected date filter result: %s", noMatch.Body.String())
+	}
+
+	ruleCreated := request(t, h, http.MethodPost, "/api/v1/rules", `{"name":"rule","field":"description","operator":"contains","value":"tea","action_field":"description","action_value":"coffee"}`)
+	var rule domain.Rule
+	if err := json.Unmarshal(ruleCreated.Body.Bytes(), &rule); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, h, http.MethodPut, "/api/v1/rules/"+rule.ID, `{"name":"rule2","field":"description","operator":"equals","value":"tea","action_field":"description","action_value":"coffee"}`); w.Code != 200 {
+		t.Fatalf("update rule: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(t, h, http.MethodDelete, "/api/v1/rules/"+rule.ID, ""); w.Code != 204 {
+		t.Fatalf("delete rule: %d %s", w.Code, w.Body.String())
+	}
+
+	budgetCreated := request(t, h, http.MethodPost, "/api/v1/budgets", `{"name":"monthly","amount":"100.00","currency":"CNY"}`)
+	var budget domain.BudgetLimit
+	if err := json.Unmarshal(budgetCreated.Body.Bytes(), &budget); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, h, http.MethodPut, "/api/v1/budgets/"+budget.ID, `{"name":"monthly2","amount":"120.00","currency":"CNY"}`); w.Code != 200 {
+		t.Fatalf("update budget: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(t, h, http.MethodDelete, "/api/v1/budgets/"+budget.ID, ""); w.Code != 204 {
+		t.Fatalf("delete budget: %d %s", w.Code, w.Body.String())
+	}
+
+	if w := request(t, h, http.MethodDelete, "/api/v1/tags/"+tag.ID, ""); w.Code != 204 {
+		t.Fatalf("delete tag: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(t, h, http.MethodDelete, "/api/v1/categories/"+cat.ID, ""); w.Code != 204 {
+		t.Fatalf("delete category: %d %s", w.Code, w.Body.String())
+	}
+}

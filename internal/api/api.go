@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -72,6 +74,9 @@ func (s *Server) Router() http.Handler {
 		r.Post("/auth/tokens", s.createAPIToken)
 		r.Post("/accounts", s.createAccount)
 		r.Get("/accounts", s.listAccounts)
+		r.Get("/accounts/{id}", s.getAccount)
+		r.Put("/accounts/{id}", s.updateAccount)
+		r.Delete("/accounts/{id}", s.deleteAccount)
 		r.Post("/accounts/{id}/balance", s.adjustBalance)
 		r.Get("/audit-log", s.listAuditLog)
 		r.Post("/piggy-banks", s.createPiggyBank)
@@ -81,10 +86,16 @@ func (s *Server) Router() http.Handler {
 		r.Delete("/accounts/{id}", s.deleteAccount)
 		r.Post("/categories", s.createCategory)
 		r.Get("/categories", s.listCategories)
+		r.Put("/categories/{id}", s.updateCategory)
+		r.Delete("/categories/{id}", s.deleteCategory)
 		r.Post("/tags", s.createTag)
 		r.Get("/tags", s.listTags)
+		r.Put("/tags/{id}", s.updateTag)
+		r.Delete("/tags/{id}", s.deleteTag)
 		r.Post("/budgets", s.createBudget)
 		r.Get("/budgets", s.listBudgets)
+		r.Put("/budgets/{id}", s.updateBudget)
+		r.Delete("/budgets/{id}", s.deleteBudget)
 		r.Post("/transactions", s.createTransaction)
 		r.Get("/transactions", s.listTransactions)
 		r.Get("/transactions/{id}", s.getTransaction)
@@ -93,9 +104,13 @@ func (s *Server) Router() http.Handler {
 		r.Get("/transactions/export", s.exportTransactions)
 		r.Post("/rules", s.createRule)
 		r.Get("/rules", s.listRules)
+		r.Put("/rules/{id}", s.updateRule)
+		r.Delete("/rules/{id}", s.deleteRule)
 		r.Post("/rules/test", s.testRule)
 		r.Post("/recurrences", s.createRecurrence)
 		r.Get("/recurrences", s.listRecurrences)
+		r.Put("/recurrences/{id}", s.updateRecurrence)
+		r.Delete("/recurrences/{id}", s.deleteRecurrence)
 		r.Post("/recurrences/{id}/run", s.runRecurrence)
 		r.Get("/reports/summary", s.summary)
 		r.Get("/reports/categories", s.categoryReport)
@@ -232,6 +247,176 @@ func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, out)
+}
+
+func (s *Server) getAccount(w http.ResponseWriter, r *http.Request) {
+	a, err := s.store.GetAccount(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
+	current, err := s.store.GetAccount(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	var in domain.Account
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if in.Name == "" || in.Currency == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name and currency are required"))
+		return
+	}
+	in.ID = current.ID
+	in.Balance = current.Balance
+	in.CreatedAt = current.CreatedAt
+	if !in.Type.Valid() {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid account type"))
+		return
+	}
+	out, err := s.store.UpdateAccount(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) updateCategory(w http.ResponseWriter, r *http.Request) {
+	var in domain.Category
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name is required"))
+		return
+	}
+	in.ID = chi.URLParam(r, "id")
+	out, err := s.store.UpdateCategory(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) deleteCategory(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteCategory(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) updateTag(w http.ResponseWriter, r *http.Request) {
+	var in domain.Tag
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name is required"))
+		return
+	}
+	in.ID = chi.URLParam(r, "id")
+	out, err := s.store.UpdateTag(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) deleteTag(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteTag(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) updateBudget(w http.ResponseWriter, r *http.Request) {
+	var in domain.BudgetLimit
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Amount == "" || in.Currency == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name, amount and currency are required"))
+		return
+	}
+	in.ID = chi.URLParam(r, "id")
+	if in.StartDate.IsZero() {
+		in.StartDate = time.Now().UTC().Truncate(24 * time.Hour)
+	}
+	if in.EndDate.IsZero() {
+		in.EndDate = in.StartDate.AddDate(0, 1, 0).Add(-time.Second)
+	}
+	out, err := s.store.UpdateBudget(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) deleteBudget(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteBudget(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) updateRule(w http.ResponseWriter, r *http.Request) {
+	var in domain.Rule
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Field == "" || in.Operator == "" || in.ActionField == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name, field, operator and action_field are required"))
+		return
+	}
+	in.ID = chi.URLParam(r, "id")
+	out, err := s.store.UpdateRule(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) deleteRule(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteRule(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) updateRecurrence(w http.ResponseWriter, r *http.Request) {
+	var in domain.Recurrence
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Amount == "" || in.Currency == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name, amount and currency are required"))
+		return
+	}
+	if !in.Type.Valid() {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid transaction type"))
+		return
+	}
+	in.ID = chi.URLParam(r, "id")
+	if in.StartDate.IsZero() {
+		in.StartDate = time.Now().UTC().Truncate(24 * time.Hour)
+	}
+	if in.NextDate.IsZero() {
+		in.NextDate = in.StartDate
+	}
+	out, err := s.store.UpdateRecurrence(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) deleteRecurrence(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteRecurrence(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request) {
@@ -565,7 +750,59 @@ func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
+	out = filterTransactions(out, r.URL.Query())
 	writeJSON(w, 200, out)
+}
+
+func filterTransactions(txs []domain.Transaction, q url.Values) []domain.Transaction {
+	accountID := q.Get("account_id")
+	typ := q.Get("type")
+	categoryID := q.Get("category_id")
+	tagID := q.Get("tag_id")
+	dateFrom := q.Get("date_from")
+	dateTo := q.Get("date_to")
+	limit := 0
+	if raw := q.Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	out := make([]domain.Transaction, 0, len(txs))
+	for _, tx := range txs {
+		if accountID != "" && tx.SourceID != accountID && tx.TargetID != accountID {
+			continue
+		}
+		if typ != "" && string(tx.Type) != typ {
+			continue
+		}
+		if categoryID != "" && tx.CategoryID != categoryID {
+			continue
+		}
+		if tagID != "" && !containsString(tx.TagIDs, tagID) {
+			continue
+		}
+		date := tx.Date.Format("2006-01-02")
+		if dateFrom != "" && date < dateFrom {
+			continue
+		}
+		if dateTo != "" && date > dateTo {
+			continue
+		}
+		out = append(out, tx)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+func containsString(values []string, want string) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {

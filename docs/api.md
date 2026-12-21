@@ -5,17 +5,18 @@ Base path: `/api/v1`
 - `GET /meta/types` — supported account and transaction types
 - `POST /accounts` — create account
 - `GET /accounts` — list accounts
+- `GET /accounts/{id}`, `PUT /accounts/{id}` — account detail and update
 - `DELETE /accounts/{id}` — delete account
-- `POST /categories`, `GET /categories`
-- `POST /tags`, `GET /tags`
-- `POST /budgets`, `GET /budgets`
-- `POST /transactions`, `GET /transactions`
+- `POST /categories`, `GET /categories`, `PUT /categories/{id}`, `DELETE /categories/{id}`
+- `POST /tags`, `GET /tags`, `PUT /tags/{id}`, `DELETE /tags/{id}`
+- `POST /budgets`, `GET /budgets`, `PUT /budgets/{id}`, `DELETE /budgets/{id}`
+- `POST /transactions`, `GET /transactions` (filters: `account_id`, `type`, `category_id`, `tag_id`, `date_from`, `date_to`, `limit`)
 - `GET /transactions/{id}`, `DELETE /transactions/{id}` (reverses account balances)
 - `POST /accounts/{id}/balance` — signed manual balance adjustment
 - `POST /transactions/import` — import CSV rows; creates two balanced journal lines per row
 - `GET /transactions/export` — export journal lines as CSV
-- `POST /rules`, `GET /rules`, `POST /rules/test`
-- `POST /recurrences`, `GET /recurrences`, `POST /recurrences/{id}/run`
+- `POST /rules`, `GET /rules`, `PUT /rules/{id}`, `DELETE /rules/{id}`, `POST /rules/test`
+- `POST /recurrences`, `GET /recurrences`, `PUT /recurrences/{id}`, `DELETE /recurrences/{id}`, `POST /recurrences/{id}/run`
 - `POST /piggy-banks`, `GET /piggy-banks`, `POST /piggy-banks/{id}/deposit`, `POST /piggy-banks/{id}/withdraw`
 - `GET /audit-log`
 - `GET /reports/summary`

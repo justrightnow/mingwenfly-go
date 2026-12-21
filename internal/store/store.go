@@ -629,3 +629,77 @@ func nullString(s string) any {
 	}
 	return s
 }
+
+func (s *Store) UpdateAccount(ctx context.Context, in domain.Account) (domain.Account, error) {
+	if in.ID == "" {
+		return domain.Account{}, errors.New("account id is required")
+	}
+	if !in.Type.Valid() {
+		return domain.Account{}, errors.New("invalid account type")
+	}
+	if _, err := decimal.NewFromString(in.InitialBalance); err != nil {
+		return domain.Account{}, fmt.Errorf("invalid initial balance: %w", err)
+	}
+	err := s.exec(ctx, `UPDATE accounts SET name=?,type=?,currency=?,initial_balance=?,include_net_worth=?,active=? WHERE id=?`,
+		in.Name, string(in.Type), in.Currency, in.InitialBalance, in.IncludeNetWorth, in.Active, in.ID)
+	return in, err
+}
+
+func (s *Store) UpdateCategory(ctx context.Context, c domain.Category) (domain.Category, error) {
+	return c, s.exec(ctx, `UPDATE categories SET name=? WHERE id=?`, c.Name, c.ID)
+}
+
+func (s *Store) DeleteCategory(ctx context.Context, id string) error {
+	return s.exec(ctx, `DELETE FROM categories WHERE id=?`, id)
+}
+
+func (s *Store) UpdateTag(ctx context.Context, t domain.Tag) (domain.Tag, error) {
+	return t, s.exec(ctx, `UPDATE tags SET name=? WHERE id=?`, t.Name, t.ID)
+}
+
+func (s *Store) DeleteTag(ctx context.Context, id string) error {
+	if err := s.exec(ctx, `DELETE FROM transaction_tags WHERE tag_id=?`, id); err != nil {
+		return err
+	}
+	return s.exec(ctx, `DELETE FROM tags WHERE id=?`, id)
+}
+
+func (s *Store) UpdateBudget(ctx context.Context, b domain.BudgetLimit) (domain.BudgetLimit, error) {
+	if _, err := decimal.NewFromString(b.Amount); err != nil {
+		return domain.BudgetLimit{}, fmt.Errorf("invalid amount: %w", err)
+	}
+	err := s.exec(ctx, `UPDATE budgets SET name=?,amount=?,currency=?,start_date=?,end_date=? WHERE id=?`,
+		b.Name, b.Amount, b.Currency, b.StartDate.Format(time.RFC3339), b.EndDate.Format(time.RFC3339), b.ID)
+	return b, err
+}
+
+func (s *Store) DeleteBudget(ctx context.Context, id string) error {
+	return s.exec(ctx, `DELETE FROM budgets WHERE id=?`, id)
+}
+
+func (s *Store) UpdateRule(ctx context.Context, r domain.Rule) (domain.Rule, error) {
+	if r.Priority == 0 {
+		r.Priority = 100
+	}
+	err := s.exec(ctx, `UPDATE rules SET name=?,field=?,operator=?,value=?,action_field=?,action_value=?,enabled=?,priority=? WHERE id=?`,
+		r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority, r.ID)
+	return r, err
+}
+
+func (s *Store) DeleteRule(ctx context.Context, id string) error {
+	return s.exec(ctx, `DELETE FROM rules WHERE id=?`, id)
+}
+
+func (s *Store) UpdateRecurrence(ctx context.Context, r domain.Recurrence) (domain.Recurrence, error) {
+	if r.IntervalDays <= 0 {
+		r.IntervalDays = 30
+	}
+	err := s.exec(ctx, `UPDATE recurrences SET name=?,type=?,source_id=?,target_id=?,amount=?,currency=?,description=?,category_id=?,start_date=?,interval_days=?,next_date=?,active=? WHERE id=?`,
+		r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description, nullString(r.CategoryID),
+		r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active, r.ID)
+	return r, err
+}
+
+func (s *Store) DeleteRecurrence(ctx context.Context, id string) error {
+	return s.exec(ctx, `DELETE FROM recurrences WHERE id=?`, id)
+}
