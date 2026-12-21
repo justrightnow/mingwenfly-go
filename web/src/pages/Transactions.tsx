@@ -61,13 +61,14 @@ interface TxForm {
   cleared: boolean;
 }
 
-const txTypes: TransactionType[] = ['withdrawal', 'deposit', 'transfer', 'opening_balance'];
+const txTypes: TransactionType[] = ['withdrawal', 'deposit', 'transfer', 'opening_balance', 'reconciliation'];
 
 const typeHints: Record<TransactionType, string> = {
   withdrawal: '资金从付款账户流出，记入支出账户',
   deposit: '收入从收入账户流出，进入你的资金账户',
   transfer: '在两个资金账户之间划转',
   opening_balance: '记录账户的期初余额',
+  reconciliation: '将账户余额对账到实际金额',
 };
 
 const fromLabels: Record<TransactionType, string> = {
@@ -75,6 +76,7 @@ const fromLabels: Record<TransactionType, string> = {
   deposit: '收入来源账户（余额减少）',
   transfer: '转出账户（余额减少）',
   opening_balance: '对方账户（余额减少）',
+  reconciliation: '付款账户（余额减少）',
 };
 
 const toLabels: Record<TransactionType, string> = {
@@ -82,6 +84,7 @@ const toLabels: Record<TransactionType, string> = {
   deposit: '入账账户（余额增加）',
   transfer: '转入账户（余额增加）',
   opening_balance: '入账账户（余额增加）',
+  reconciliation: '入账账户（余额增加）',
 };
 
 export function TransactionsPage() {
@@ -197,7 +200,14 @@ export function TransactionsPage() {
   const deletedGroups = useMemo(() => groupTransactions(deleted), [deleted]);
 
   const activeCounts = useMemo(() => {
-    const counts = { total: groups.length, withdrawal: 0, deposit: 0, transfer: 0, opening_balance: 0 };
+    const counts: Record<TransactionType, number> & { total: number } = {
+      total: groups.length,
+      withdrawal: 0,
+      deposit: 0,
+      transfer: 0,
+      opening_balance: 0,
+      reconciliation: 0,
+    };
     for (const group of groups) {
       counts[group.primary.type] += 1;
     }

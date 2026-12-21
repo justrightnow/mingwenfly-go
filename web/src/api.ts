@@ -1,5 +1,5 @@
 export type AccountType = 'asset' | 'cash' | 'expense' | 'revenue' | 'liability';
-export type TransactionType = 'withdrawal' | 'deposit' | 'transfer' | 'opening_balance';
+export type TransactionType = 'withdrawal' | 'deposit' | 'transfer' | 'opening_balance' | 'reconciliation';
 
 export interface Account {
   id: string;

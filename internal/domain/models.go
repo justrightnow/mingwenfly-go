@@ -28,15 +28,16 @@ func (a AccountType) Valid() bool {
 type TransactionType string
 
 const (
-	TxWithdrawal TransactionType = "withdrawal"
-	TxDeposit    TransactionType = "deposit"
-	TxTransfer   TransactionType = "transfer"
-	TxOpening    TransactionType = "opening_balance"
+	TxWithdrawal     TransactionType = "withdrawal"
+	TxDeposit        TransactionType = "deposit"
+	TxTransfer       TransactionType = "transfer"
+	TxOpening        TransactionType = "opening_balance"
+	TxReconciliation TransactionType = "reconciliation"
 )
 
 func (t TransactionType) Valid() bool {
 	switch t {
-	case TxWithdrawal, TxDeposit, TxTransfer, TxOpening:
+	case TxWithdrawal, TxDeposit, TxTransfer, TxOpening, TxReconciliation:
 		return true
 	default:
 		return false

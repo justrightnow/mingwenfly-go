@@ -23,6 +23,7 @@ import (
 	"github.com/justrightnow/mingwenfly-go/internal/auth"
 	"github.com/justrightnow/mingwenfly-go/internal/csvio"
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
+	"github.com/justrightnow/mingwenfly-go/internal/ledger"
 	"github.com/justrightnow/mingwenfly-go/internal/notify"
 	"github.com/justrightnow/mingwenfly-go/internal/rules"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
@@ -142,6 +143,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/reports/summary", s.summary)
 		r.Get("/reports/categories", s.categoryReport)
 		r.Get("/reports/monthly", s.monthlyReport)
+		r.Get("/ledger/check", s.ledgerCheck)
 	})
 	return r
 }
@@ -511,7 +513,7 @@ func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request) {
 func (s *Server) types(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"account_types":     []domain.AccountType{domain.AccountAsset, domain.AccountCash, domain.AccountExpense, domain.AccountRevenue, domain.AccountLiability},
-		"transaction_types": []domain.TransactionType{domain.TxWithdrawal, domain.TxDeposit, domain.TxTransfer, domain.TxOpening},
+		"transaction_types": []domain.TransactionType{domain.TxWithdrawal, domain.TxDeposit, domain.TxTransfer, domain.TxOpening, domain.TxReconciliation},
 	})
 }
 
@@ -865,8 +867,8 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 	if err != nil {
 		return transactionResult{}, http.StatusBadRequest, errors.New("target account not found")
 	}
-	if src.Currency != money.Currency || target.Currency != money.Currency {
-		return transactionResult{}, http.StatusBadRequest, errors.New("transaction currency must match both accounts")
+	if err := ledger.ValidateMovement(in.Type, src, target, money.Amount, money.Currency); err != nil {
+		return transactionResult{}, http.StatusBadRequest, err
 	}
 
 	groupID := uuid.NewString()
@@ -885,7 +887,7 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 
 	var sourceDelta, targetDelta decimal.Decimal
 	switch in.Type {
-	case domain.TxWithdrawal, domain.TxTransfer:
+	case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
 		sourceDelta = money.Amount.Neg()
 		targetDelta = money.Amount
 	case domain.TxDeposit, domain.TxOpening:
@@ -1293,6 +1295,20 @@ func decimalMapStrings(in map[string]decimal.Decimal) map[string]string {
 		out[k] = v.StringFixed(2)
 	}
 	return out
+}
+
+func (s *Server) ledgerCheck(w http.ResponseWriter, r *http.Request) {
+	accounts, err := s.store.ListAccounts(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	txs, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ledger.Check(accounts, txs))
 }
 
 func (s *Server) monthlyReport(w http.ResponseWriter, r *http.Request) {

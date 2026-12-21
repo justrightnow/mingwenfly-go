@@ -1,0 +1,85 @@
+# Firefly III parity checklist
+
+Comparison of `mingwenfly-go` against Firefly III features, ordered by the
+project's own priority list (Plan A: lightweight Firefly III-compatible rewrite).
+
+Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
+
+## 1. Accounts, transactions, transfers, balances
+
+- ✅ Account CRUD with types asset/cash/expense/revenue/liability
+- ✅ Withdrawal, deposit, transfer, opening balance
+- ✅ Balance updates and insufficient-funds check on `/transfers`
+- 🟡 Additional Firefly account types (debt, loan, mortgage, credit card)
+- 🟡 Reconciliation transaction type
+- ✅ Soft delete / restore with balance reversal (whole group)
+- ⬜ Transaction splits (multiple journals in one group)
+- ⬜ Transaction links (refund, related, etc.)
+- ⬜ Reconciliation workflow / cleared vs reconciled state
+
+## 2. Categories, tags, budgets
+
+- ✅ Category CRUD
+- ✅ Tag CRUD and transaction tagging
+- ✅ Budget CRUD
+- 🟡 Budget limits per period, active flag and notes
+- ⬜ Budget spent / remaining / percentage report
+- ⬜ Auto-budget and available budget
+
+## 3. Double-entry consistency checks
+
+- ✅ Balanced account movements on create
+- ✅ `GET /api/v1/ledger/check` consistency report
+- ✅ Reject non-positive amounts and self-transfers
+- ✅ Group soft delete / restore balance reversal
+- ⬜ Repair/recalculate endpoint
+
+## 4. CSV import/export
+
+- 🟡 Basic CSV import/export (id-based columns)
+- ⬜ Flexible column mapping and Firefly III style headers
+- ⬜ Duplicate detection and import summary
+- ⬜ Filtered export
+
+## 5. Rules engine
+
+- 🟡 Single trigger + single action rules
+- ⬜ Multiple triggers / actions, more operators (regex, comparison, date)
+- ⬜ Rule groups applied to rule evaluation
+- ⬜ Run rules against existing transactions
+
+## 6. Recurring transactions
+
+- 🟡 Fixed-interval recurrences with manual run
+- ⬜ Daily/weekly/monthly/yearly repeat types
+- ⬜ Repeat-until date and remaining repetitions
+- ⬜ Run all due recurrences
+
+## 7. Reports
+
+- ✅ Summary, category and monthly reports
+- ✅ Currency conversion for summary
+- ⬜ Date range filters on reports
+- ⬜ Account, tag and budget reports
+- ⬜ Net worth / balance trend report
+
+## 8. REST API
+
+- ✅ REST JSON API and OpenAPI 3 document
+- 🟡 List filtering (transactions only)
+- ⬜ Pagination, sorting, search on list endpoints
+- ⬜ User profile endpoint and user management
+
+## 9. Webhooks and notifications
+
+- 🟡 Single configurable webhook
+- ⬜ Multiple webhooks with event subscriptions
+- ⬜ Delivery log and retry / test endpoint
+- ⬜ In-app notifications
+
+## 10. Multi-user and permissions
+
+- 🟡 Users, bcrypt passwords, bearer tokens, TOTP, API tokens
+- ⬜ Per-user data isolation
+- ⬜ Admin / user roles and user management endpoints
+- ⬜ First user becomes admin, later registrations become regular users

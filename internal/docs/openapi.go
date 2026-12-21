@@ -71,6 +71,9 @@ func Handler() http.Handler {
 			"/api/v1/reports/monthly": map[string]any{
 				"get": operation("MonthlyReport", "Get income and expense by month", "object"),
 			},
+			"/api/v1/ledger/check": map[string]any{
+				"get": operation("LedgerCheck", "Check double-entry consistency and account balances", "object"),
+			},
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

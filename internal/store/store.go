@@ -302,7 +302,7 @@ func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 	}
 	var sourceDelta, targetDelta decimal.Decimal
 	switch tx.Type {
-	case domain.TxWithdrawal, domain.TxTransfer:
+	case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
 		sourceDelta, targetDelta = tx.Amount.Amount, tx.Amount.Amount.Neg()
 	case domain.TxDeposit, domain.TxOpening:
 		sourceDelta, targetDelta = tx.Amount.Amount.Neg(), tx.Amount.Amount
@@ -901,7 +901,7 @@ func (s *Store) RestoreTransaction(ctx context.Context, id string) error {
 	// Reapply the same balance deltas as transaction creation, once per group.
 	var sourceDelta, targetDelta decimal.Decimal
 	switch tx.Type {
-	case domain.TxWithdrawal, domain.TxTransfer:
+	case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
 		sourceDelta, targetDelta = tx.Amount.Amount.Neg(), tx.Amount.Amount
 	case domain.TxDeposit, domain.TxOpening:
 		sourceDelta, targetDelta = tx.Amount.Amount, tx.Amount.Amount.Neg()

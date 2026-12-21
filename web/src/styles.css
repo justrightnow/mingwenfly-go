@@ -986,6 +986,10 @@ a {
   color: #7a5b1d;
   background: #efe4cb;
 }
+.badge--tx-reconciliation {
+  color: #5a4a7a;
+  background: #e8e1f0;
+}
 
 .balance--neg,
 .amount--out {
@@ -1355,7 +1359,7 @@ a {
 
 .segmented {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 0;
   border: 1px solid var(--line-ink);
   border-radius: var(--radius);

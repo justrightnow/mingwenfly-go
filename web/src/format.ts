@@ -13,6 +13,7 @@ export const transactionTypeLabels: Record<TransactionType, string> = {
   deposit: '收入',
   transfer: '转账',
   opening_balance: '期初余额',
+  reconciliation: '对账',
 };
 
 export const accountTypeOrder: AccountType[] = ['asset', 'cash', 'liability', 'expense', 'revenue'];
@@ -78,7 +79,7 @@ export function monthLabel(month: string): string {
 export function signedAmount(type: TransactionType, amount: string): number {
   const value = Number(amount);
   if (type === 'deposit' || type === 'opening_balance') return value;
-  if (type === 'withdrawal') return -value;
+  if (type === 'withdrawal' || type === 'reconciliation') return -value;
   return value;
 }
 

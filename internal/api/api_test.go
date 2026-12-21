@@ -349,6 +349,10 @@ func TestCRUDEndpointsAndTransactionFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	expense, err := st.CreateAccount(context.Background(), domain.Account{Name: "expenses", Type: domain.AccountExpense, Currency: "CNY", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	updated := request(t, h, http.MethodPut, "/api/v1/accounts/"+account.ID, `{"name":"checking-2","type":"asset","currency":"CNY","initial_balance":"0","include_net_worth":true,"active":true}`)
 	if updated.Code != 200 || !strings.Contains(updated.Body.String(), "checking-2") {
 		t.Fatalf("update account: %d %s", updated.Code, updated.Body.String())
@@ -372,7 +376,7 @@ func TestCRUDEndpointsAndTransactionFilters(t *testing.T) {
 		t.Fatalf("update tag: %d %s", w.Code, w.Body.String())
 	}
 
-	txBody := `{"type":"withdrawal","source_id":"` + account.ID + `","target_id":"` + account.ID + `","amount":"4.00","currency":"CNY","date":"2026-03-05T00:00:00Z","category_id":"` + cat.ID + `","tag_ids":["` + tag.ID + `"]}`
+	txBody := `{"type":"withdrawal","source_id":"` + account.ID + `","target_id":"` + expense.ID + `","amount":"4.00","currency":"CNY","date":"2026-03-05T00:00:00Z","category_id":"` + cat.ID + `","tag_ids":["` + tag.ID + `"]}`
 	if w := request(t, h, http.MethodPost, "/api/v1/transactions", txBody); w.Code != 201 {
 		t.Fatalf("create tx: %d %s", w.Code, w.Body.String())
 	}
@@ -591,5 +595,38 @@ func TestTransferEndpoint(t *testing.T) {
 	overdraft := request(t, s.Router(), http.MethodPost, "/api/v1/transfers", `{"from_id":"`+from.ID+`","to_id":"`+to.ID+`","amount":"300.00","currency":"CNY"}`)
 	if overdraft.Code != 400 || !strings.Contains(overdraft.Body.String(), "insufficient funds") {
 		t.Fatalf("overdraft: %d %s", overdraft.Code, overdraft.Body.String())
+	}
+}
+
+func TestLedgerCheckAndReconciliation(t *testing.T) {
+	s, st := newTestServer(t)
+	src := createTestAccount(t, st, "wallet")
+	target := createTestAccount(t, st, "shop")
+
+	body := `{"type":"reconciliation","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"25.00","currency":"CNY"}`
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body); w.Code != 201 {
+		t.Fatalf("reconciliation create: %d %s", w.Code, w.Body.String())
+	}
+	check := request(t, s.Router(), http.MethodGet, "/api/v1/ledger/check", "")
+	if check.Code != 200 || !strings.Contains(check.Body.String(), `"ok":true`) {
+		t.Fatalf("ledger check: %d %s", check.Code, check.Body.String())
+	}
+
+	negative := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"-1.00","currency":"CNY"}`
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", negative); w.Code != 400 {
+		t.Fatalf("negative amount: %d %s", w.Code, w.Body.String())
+	}
+	self := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + src.ID + `","amount":"1.00","currency":"CNY"}`
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", self); w.Code != 400 {
+		t.Fatalf("self transfer: %d %s", w.Code, w.Body.String())
+	}
+
+	// Corrupt the stored balance to ensure the check reports it.
+	if err := st.UpdateBalance(context.Background(), src.ID, decimal.RequireFromString("10.00")); err != nil {
+		t.Fatal(err)
+	}
+	broken := request(t, s.Router(), http.MethodGet, "/api/v1/ledger/check", "")
+	if broken.Code != 200 || !strings.Contains(broken.Body.String(), `"ok":false`) || !strings.Contains(broken.Body.String(), "balance_mismatch") {
+		t.Fatalf("expected balance mismatch: %d %s", broken.Code, broken.Body.String())
 	}
 }

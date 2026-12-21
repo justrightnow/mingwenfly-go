@@ -11,6 +11,7 @@ Base path: `/api/v1`
 - `POST /tags`, `GET /tags`, `PUT /tags/{id}`, `DELETE /tags/{id}`
 - `POST /budgets`, `GET /budgets`, `PUT /budgets/{id}`, `DELETE /budgets/{id}`
 - `POST /transactions`, `GET /transactions` (filters: `account_id`, `type`, `category_id`, `tag_id`, `date_from`, `date_to`, `limit`)
+- Transaction types: `withdrawal`, `deposit`, `transfer`, `opening_balance`, `reconciliation`. Amounts must be positive and source/target accounts must differ.
 - `GET /transactions/{id}`, `DELETE /transactions/{id}` (soft delete; reverses account balances)
 - `GET /transactions/deleted`, `POST /transactions/{id}/restore`
 - `POST /accounts/{id}/balance` — signed manual balance adjustment
@@ -29,6 +30,7 @@ Base path: `/api/v1`
 - `GET /reports/summary`
 - `GET /reports/categories` — income and expense totals by category
 - `GET /reports/monthly` — income and expense totals by month
+- `GET /ledger/check` — double-entry consistency check (balances, group integrity, currencies)
 - `POST /auth/register`, `POST /auth/login`, `POST /auth/tokens`
 - `GET /auth/tokens`, `DELETE /auth/tokens/{id}`
 - `POST /auth/totp/setup`, `POST /auth/totp/enable`
