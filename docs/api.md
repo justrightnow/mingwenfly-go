@@ -19,6 +19,7 @@ Base path: `/api/v1`
 - `POST /recurrences`, `GET /recurrences`, `PUT /recurrences/{id}`, `DELETE /recurrences/{id}`, `POST /recurrences/{id}/run`
 - `POST /piggy-banks`, `GET /piggy-banks`, `POST /piggy-banks/{id}/deposit`, `POST /piggy-banks/{id}/withdraw`
 - `GET /audit-log`
+- `POST /exchange-rates`, `GET /exchange-rates`, `GET /exchange-rates/convert?amount=...&source=...&target=...&date=...`
 - `GET /reports/summary`
 - `GET /reports/categories` — income and expense totals by category
 - `GET /reports/monthly` — income and expense totals by month
@@ -40,3 +41,6 @@ A generated OpenAPI 3 document is available at `/openapi.json`.
 Transaction requests accept `external_id`, `notes`, `piggy_bank_id`, `cleared`,
 and `recurrence_id`, which preserve Firefly III-compatible metadata including
 Pocketmoney import identifiers.
+
+`GET /reports/summary?currency=USD` converts totals using the closest earlier
+exchange rate from `exchange_rates`.

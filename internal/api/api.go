@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -69,6 +70,9 @@ func (s *Server) Router() http.Handler {
 		}
 		r.Use(authMiddleware)
 		r.Get("/meta/types", s.types)
+		r.Post("/exchange-rates", s.createExchangeRate)
+		r.Get("/exchange-rates", s.listExchangeRates)
+		r.Get("/exchange-rates/convert", s.convertCurrency)
 		r.Post("/auth/register", s.register)
 		r.Post("/auth/login", s.login)
 		r.Post("/auth/tokens", s.createAPIToken)
@@ -208,6 +212,66 @@ func cors(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) createExchangeRate(w http.ResponseWriter, r *http.Request) {
+	var in domain.ExchangeRate
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	out, err := s.store.UpsertExchangeRate(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+func (s *Server) listExchangeRates(w http.ResponseWriter, r *http.Request) {
+	out, err := s.store.ListExchangeRates(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) convertCurrency(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	amount, err := decimal.NewFromString(q.Get("amount"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("invalid amount"))
+		return
+	}
+	source, target := strings.ToUpper(q.Get("source")), strings.ToUpper(q.Get("target"))
+	if source == "" || target == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("source and target are required"))
+		return
+	}
+	date := time.Now().UTC()
+	if raw := q.Get("date"); raw != "" {
+		date, err = time.Parse("2006-01-02", raw)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, errors.New("invalid date"))
+			return
+		}
+	}
+	rate, err := s.store.GetExchangeRate(r.Context(), source, target, date)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, errors.New("exchange rate not found"))
+		return
+	}
+	factor, err := decimal.NewFromString(rate.Rate)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	result := amount.Mul(factor)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"amount": amount.String(), "source": source, "target": target,
+		"rate": rate.Rate, "date": date.Format("2006-01-02"), "converted": result.StringFixed(2),
 	})
 }
 
@@ -838,7 +902,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 			expense = expense.Add(tx.Amount.Amount)
 		}
 	}
-	writeJSON(w, 200, map[string]any{
+	result := map[string]any{
 		"account_count":     len(accounts),
 		"transaction_count": len(seen),
 		"journal_lines":     len(txs),
@@ -846,7 +910,54 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		"expense":           expense.StringFixed(2),
 		"net":               income.Sub(expense).StringFixed(2),
 		"net_worth":         netWorth.StringFixed(2),
-	})
+	}
+	if target := strings.ToUpper(r.URL.Query().Get("currency")); target != "" {
+		converted, err := s.convertTotals(r.Context(), map[string]decimal.Decimal{
+			"income": income, "expense": expense, "net": income.Sub(expense), "net_worth": netWorth,
+		}, target)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
+		for k, v := range converted {
+			result[k] = v
+		}
+		result["display_currency"] = target
+	}
+	writeJSON(w, 200, result)
+}
+
+func (s *Server) convertTotals(ctx context.Context, values map[string]decimal.Decimal, target string) (map[string]string, error) {
+	out := make(map[string]string, len(values))
+	for name, value := range values {
+		source := "CNY"
+		if name == "net_worth" {
+			accounts, err := s.store.ListAccounts(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for _, a := range accounts {
+				if a.IncludeNetWorth {
+					source = a.Currency
+					break
+				}
+			}
+		}
+		if source == target {
+			out[name] = value.StringFixed(2)
+			continue
+		}
+		rate, err := s.store.GetExchangeRate(ctx, source, target, time.Now().UTC())
+		if err != nil {
+			return nil, errors.New("exchange rate not found for report currency")
+		}
+		factor, err := decimal.NewFromString(rate.Rate)
+		if err != nil {
+			return nil, err
+		}
+		out[name] = value.Mul(factor).StringFixed(2)
+	}
+	return out, nil
 }
 
 func categoryTotals(txs []domain.Transaction, typ domain.TransactionType) map[string]decimal.Decimal {

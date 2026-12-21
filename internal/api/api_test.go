@@ -407,3 +407,25 @@ func TestCRUDEndpointsAndTransactionFilters(t *testing.T) {
 		t.Fatalf("delete category: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestExchangeRateAndSummaryConversion(t *testing.T) {
+	s, st := newTestServer(t)
+	src := createTestAccount(t, st, "wallet")
+	target := createTestAccount(t, st, "market")
+	body := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"10.00","currency":"CNY"}`
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body); w.Code != 201 {
+		t.Fatalf("create tx: %d %s", w.Code, w.Body.String())
+	}
+	rateCreated := request(t, s.Router(), http.MethodPost, "/api/v1/exchange-rates", `{"source":"CNY","target":"USD","rate":"0.1400","provider":"manual"}`)
+	if rateCreated.Code != 201 {
+		t.Fatalf("create rate: %d %s", rateCreated.Code, rateCreated.Body.String())
+	}
+	converted := request(t, s.Router(), http.MethodGet, "/api/v1/exchange-rates/convert?amount=25&source=CNY&target=USD", "")
+	if converted.Code != 200 || !strings.Contains(converted.Body.String(), `"converted":"3.50"`) {
+		t.Fatalf("convert: %d %s", converted.Code, converted.Body.String())
+	}
+	summary := request(t, s.Router(), http.MethodGet, "/api/v1/reports/summary?currency=USD", "")
+	if summary.Code != 200 || !strings.Contains(summary.Body.String(), `"expense":"1.40"`) {
+		t.Fatalf("converted summary: %d %s", summary.Code, summary.Body.String())
+	}
+}

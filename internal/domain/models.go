@@ -154,3 +154,14 @@ type AuditEntry struct {
 	Metadata   string    `json:"metadata,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 }
+
+// ExchangeRate is the value of one unit of source currency in target currency.
+type ExchangeRate struct {
+	ID        string    `json:"id"`
+	Source    string    `json:"source"`
+	Target    string    `json:"target"`
+	Rate      string    `json:"rate"`
+	Date      time.Time `json:"date"`
+	Provider  string    `json:"provider,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}

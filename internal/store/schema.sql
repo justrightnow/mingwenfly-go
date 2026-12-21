@@ -78,6 +78,17 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS exchange_rates (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    target TEXT NOT NULL,
+    rate TEXT NOT NULL,
+    rate_date TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(source, target, rate_date)
+);
+
 CREATE TABLE IF NOT EXISTS transaction_tags (
     transaction_id TEXT NOT NULL,
     tag_id TEXT NOT NULL,
