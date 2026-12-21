@@ -65,6 +65,20 @@ func Handler() http.Handler {
 			"/api/v1/rules/test": map[string]any{
 				"post": operation("TestRule", "Preview a rule against one transaction", "object"),
 			},
+			"/api/v1/transactions/{id}/reconcile": map[string]any{
+				"post": operation("ReconcileTransaction", "Set reconciled/cleared state for a transaction group", "object"),
+			},
+			"/api/v1/transactions/{id}/links": map[string]any{
+				"get": operation("GetTransactionLinks", "List links involving a transaction", "array"),
+			},
+			"/api/v1/transaction-links": map[string]any{
+				"get":  operation("ListTransactionLinks", "List transaction links", "array"),
+				"post": operation("CreateTransactionLink", "Link two transactions", "object"),
+			},
+			"/api/v1/transaction-links/{id}": map[string]any{
+				"get":    operation("GetTransactionLink", "Get a transaction link", "object"),
+				"delete": operation("DeleteTransactionLink", "Delete a transaction link", "none"),
+			},
 			"/api/v1/recurrences": map[string]any{
 				"get":  operation("ListRecurrences", "List recurring templates", "array"),
 				"post": operation("CreateRecurrence", "Create a recurring template (repeat_type, repeat_every, repeat_until, remaining_repetitions)", "object"),
@@ -108,6 +122,9 @@ func Handler() http.Handler {
 			},
 			"/api/v1/webhooks/{id}/deliveries": map[string]any{
 				"get": operation("ListWebhookDeliveries", "List delivery attempts for a webhook", "array"),
+			},
+			"/api/v1/webhooks/{id}/deliveries/{deliveryID}/redeliver": map[string]any{
+				"post": operation("RedeliverWebhook", "Resend a stored webhook delivery", "object"),
 			},
 			"/api/v1/notifications": map[string]any{
 				"get": operation("ListNotifications", "List in-app notifications (unread=true, limit)", "array"),

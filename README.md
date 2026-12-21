@@ -4,7 +4,9 @@
 
 A lightweight, self-hosted personal finance manager rewritten in Go. Inspired by Firefly III, designed for simple deployment and an API-first architecture.
 
-> Status: early-stage rewrite. The current milestone implements accounts, transactions, transfers, balances, categories, tags, budgets, CSV import/export, rules, recurrences, piggy banks, an audit log, authentication, webhooks, and SQLite storage. PostgreSQL is supported through the same SQL store layer.
+[中文文档 / Chinese README](README.zh-CN.md)
+
+> Status: active rewrite. The current milestone implements accounts, transactions, transfers, balances, categories, tags, budgets, CSV import/export, rules, recurrences, reports, transaction links and reconciliation, piggy banks, an audit log, authentication, multi-user isolation, webhooks, notifications, and SQLite/PostgreSQL storage.
 
 ## Goals
 
@@ -109,8 +111,10 @@ restore helpers are available via `make backup` and `make restore FILE=...`.
 9. Webhooks and notifications
 10. Multi-user and permissions
 
-Items 4–9 are implemented in the current milestone; OpenAPI and per-user data
-isolation remain in progress.
+Items 1–10 are implemented in the current milestone, including OpenAPI,
+transaction links, reconciliation workflow, webhook redelivery and per-user
+data isolation. Remaining gaps are tracked in
+[`docs/firefly-parity.md`](docs/firefly-parity.md).
 
 ## License
 

@@ -319,3 +319,41 @@ func (s *Server) deleteNotification(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+func (s *Server) redeliverWebhook(w http.ResponseWriter, r *http.Request) {
+	hook, err := s.store.GetWebhook(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	delivery, err := s.store.GetWebhookDelivery(r.Context(), chi.URLParam(r, "deliveryID"))
+	if err != nil || delivery.WebhookID != hook.ID {
+		writeErr(w, http.StatusNotFound, errors.New("delivery not found"))
+		return
+	}
+	client := &notify.Webhook{URL: hook.URL, Secret: hook.Secret}
+	result, sendErr := client.SendRaw(r.Context(), []byte(delivery.Payload))
+	next := domain.WebhookDelivery{
+		WebhookID:    hook.ID,
+		Event:        delivery.Event,
+		URL:          hook.URL,
+		Payload:      delivery.Payload,
+		StatusCode:   result.StatusCode,
+		ResponseBody: result.ResponseBody,
+		Success:      sendErr == nil,
+		DurationMS:   result.DurationMS,
+	}
+	if sendErr != nil {
+		next.Error = sendErr.Error()
+	}
+	saved, saveErr := s.store.CreateWebhookDelivery(r.Context(), next)
+	if sendErr != nil {
+		s.createNotification(r.Context(), "Webhook delivery failed",
+			fmt.Sprintf("Redelivery of %s to %s failed: %s", delivery.Event, hook.URL, sendErr.Error()), "error")
+	}
+	if saveErr != nil {
+		writeErr(w, http.StatusInternalServerError, saveErr)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}

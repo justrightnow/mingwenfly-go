@@ -12,10 +12,15 @@ Base path: `/api/v1`
 - `POST /budgets`, `GET /budgets`, `GET /budgets/{id}`, `PUT /budgets/{id}`, `DELETE /budgets/{id}` (list/detail include `spent`, `remaining`, `percent`, `over_budget`)
 - `POST /transactions`, `GET /transactions` (filters: `account_id`, `type`, `category_id`, `tag_id`, `date_from`, `date_to`, `limit`)
 - Transaction types: `withdrawal`, `deposit`, `transfer`, `opening_balance`, `reconciliation`. Amounts must be positive and source/target accounts must differ.
-- `GET /transactions/{id}`, `DELETE /transactions/{id}` (soft delete; reverses account balances)
+- `GET /transactions/{id}` (includes `reconciled` and `links`), `PUT /transactions/{id}` (updates description, notes, date, category, budget, tags, cleared and reconciled across the whole group), `DELETE /transactions/{id}` (soft delete; reverses account balances)
+- `POST /transactions/{id}/reconcile` — set `reconciled`/`cleared` for the whole group (defaults to reconciled=true, cleared=true)
+- `GET /transactions/{id}/links` — links involving this transaction
+- `POST /transaction-links` — link two transactions (`from_id`, `to_id`, `link_type`, `notes`); same group rejected, duplicates return 409
+- `GET /transaction-links` — list links (`transaction_id`, `link_type` filters)
+- `GET /transaction-links/{id}`, `DELETE /transaction-links/{id}`
 - `GET /transactions/deleted`, `POST /transactions/{id}/restore`
 - `POST /accounts/{id}/balance` — signed manual balance adjustment
-+- `POST /transfers` — account-to-account transfer with insufficient-funds check
+- `POST /transfers` — account-to-account transfer with insufficient-funds check
 - `POST /transactions/import` — import CSV rows; flexible/Firefly-style headers, resolves accounts/categories/tags by id or name, creates missing categories/tags, skips duplicates by default (`allow_duplicates=true` to override), returns import summary
 - `GET /transactions/export` — export one row per transaction group as CSV; supports the same filters as `GET /transactions`
 - `POST /rules`, `GET /rules`, `GET /rules/{id}`, `PUT /rules/{id}`, `DELETE /rules/{id}`, `POST /rules/test`, `POST /rules/run` (`rule_id`, `dry_run`)
@@ -26,6 +31,7 @@ Base path: `/api/v1`
 - `GET /webhook-events` — list supported webhook event names
 - `POST /webhooks/{id}/test` — send a `webhook.test` delivery
 - `GET /webhooks/{id}/deliveries` — delivery log (`limit`, default 100)
+- `POST /webhooks/{id}/deliveries/{deliveryID}/redeliver` — resend a stored delivery payload and record a new delivery
 - `GET /notifications` — in-app notifications (`unread=true`, `limit`)
 - `POST /notifications/{id}/read`, `POST /notifications/read-all`, `DELETE /notifications/{id}`
 - `POST /piggy-banks`, `GET /piggy-banks`, `POST /piggy-banks/{id}/deposit`, `POST /piggy-banks/{id}/withdraw`
@@ -47,8 +53,6 @@ Base path: `/api/v1`
 - `POST /auth/tokens`, `GET /auth/tokens`, `DELETE /auth/tokens/{id}`
 - `POST /auth/totp/setup`, `POST /auth/totp/enable`
 - `GET /users`, `POST /users`, `PUT /users/{id}`, `DELETE /users/{id}` (admin only; `?delete_data=true` removes the user's finance data)
-- `GET /auth/tokens`, `DELETE /auth/tokens/{id}`
-- `POST /auth/totp/setup`, `POST /auth/totp/enable`
 
 Amounts are decimal strings to avoid floating-point errors. Each transaction request creates two journal lines and updates both account balances.
 
@@ -81,8 +85,10 @@ error notification.
 A generated OpenAPI 3 document is available at `/openapi.json`.
 
 Transaction requests accept `external_id`, `notes`, `piggy_bank_id`, `cleared`,
-and `recurrence_id`, which preserve Firefly III-compatible metadata including
-Pocketmoney import identifiers.
+`reconciled` and `recurrence_id`, which preserve Firefly III-compatible metadata
+including Pocketmoney import identifiers. Reconciling a transaction marks the
+whole group as `reconciled` and `cleared`; rules and CSV import/export support
+the `reconciled` field as well.
 
 List endpoints (`/transactions`, `/accounts`, `/categories`, `/tags`, `/budgets`,
 `/rules`, `/recurrences`, `/webhooks`) support `search` (alias `q`), `sort`,
@@ -95,7 +101,7 @@ Account types include `asset`, `cash`, `expense`, `revenue`, `liability`, `debt`
 
 CSV import accepts headers such as `date`, `type`, `amount`, `currency_code`,
 `description`, `source_account`/`from_account`, `destination_account`/`to_account`,
-`category`, `budget`, `tags`, `notes`, `external_id` and `cleared`. Missing
+`category`, `budget`, `tags`, `notes`, `external_id`, `cleared` and `reconciled`. Missing
 `type` defaults to `withdrawal`, missing currency defaults to `CNY`, and
 negative amounts are treated as positive absolute values. Row-level problems
 are reported in the summary `errors` array.

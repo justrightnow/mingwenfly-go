@@ -131,6 +131,20 @@ func (s *Store) CreateWebhookDelivery(ctx context.Context, d domain.WebhookDeliv
 	return d, err
 }
 
+func (s *Store) GetWebhookDelivery(ctx context.Context, id string) (domain.WebhookDelivery, error) {
+	var d domain.WebhookDelivery
+	var created string
+	var success int
+	err := s.queryRow(ctx, `SELECT id,webhook_id,event,url,payload,status_code,response_body,error,success,duration_ms,created_at FROM webhook_deliveries WHERE id=? AND owner_id=?`, id, s.owner(ctx)).
+		Scan(&d.ID, &d.WebhookID, &d.Event, &d.URL, &d.Payload, &d.StatusCode, &d.ResponseBody, &d.Error, &success, &d.DurationMS, &created)
+	if err != nil {
+		return domain.WebhookDelivery{}, err
+	}
+	d.Success = success != 0
+	d.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	return d, nil
+}
+
 func (s *Store) ListWebhookDeliveries(ctx context.Context, webhookID string, limit int) ([]domain.WebhookDelivery, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100

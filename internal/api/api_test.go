@@ -1709,3 +1709,152 @@ func TestListPaginationSearchSortAndLedgerRepair(t *testing.T) {
 		t.Fatalf("balance after repair: %+v %v", repaired, err)
 	}
 }
+
+func TestTransactionLinksReconcileAndUpdate(t *testing.T) {
+	s, st := newTestServer(t)
+	src := createTestAccount(t, st, "wallet")
+	target := createTestAccount(t, st, "shop")
+	create := func(desc string) []domain.Transaction {
+		t.Helper()
+		body := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"10.00","currency":"CNY","description":"` + desc + `"}`
+		w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body)
+		if w.Code != 201 {
+			t.Fatalf("create tx: %d %s", w.Code, w.Body.String())
+		}
+		var lines []domain.Transaction
+		if err := json.Unmarshal(w.Body.Bytes(), &lines); err != nil || len(lines) != 2 {
+			t.Fatalf("create response: %s %v", w.Body.String(), err)
+		}
+		return lines
+	}
+	first := create("first")
+	second := create("second")
+
+	// PUT updates metadata and tags for the whole group.
+	w := request(t, s.Router(), http.MethodPut, "/api/v1/transactions/"+first[0].ID, `{"description":"updated","notes":"note","reconciled":true}`)
+	if w.Code != 200 {
+		t.Fatalf("update transaction: %d %s", w.Code, w.Body.String())
+	}
+	var updated domain.Transaction
+	if err := json.Unmarshal(w.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Description != "updated" || updated.Notes != "note" || !updated.Reconciled || !updated.Cleared {
+		t.Fatalf("unexpected updated tx: %+v", updated)
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/transactions/"+first[1].ID, "")
+	if err := json.Unmarshal(w.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Description != "updated" || !updated.Reconciled || !updated.Cleared {
+		t.Fatalf("sibling line not updated: %+v", updated)
+	}
+
+	// Reconcile toggle affects the group.
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/transactions/"+first[0].ID+"/reconcile", `{"reconciled":false}`)
+	if w.Code != 200 {
+		t.Fatalf("unreconcile: %d %s", w.Code, w.Body.String())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Reconciled || updated.Cleared {
+		t.Fatalf("expected unreconciled: %+v", updated)
+	}
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/transactions/"+first[0].ID+"/reconcile", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"reconciled":true`) || !strings.Contains(w.Body.String(), `"cleared":true`) {
+		t.Fatalf("reconcile: %d %s", w.Code, w.Body.String())
+	}
+
+	// Links between groups.
+	linkBody := func(from, to, typ string) string {
+		return `{"from_id":"` + from + `","to_id":"` + to + `","link_type":"` + typ + `","notes":"refund"}`
+	}
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transaction-links", linkBody(first[0].ID, first[1].ID, "related")); w.Code != 400 {
+		t.Fatalf("same-group link should fail: %d %s", w.Code, w.Body.String())
+	}
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/transaction-links", linkBody(first[0].ID, second[0].ID, "refund"))
+	if w.Code != 201 {
+		t.Fatalf("create link: %d %s", w.Code, w.Body.String())
+	}
+	var link domain.TransactionLink
+	if err := json.Unmarshal(w.Body.Bytes(), &link); err != nil {
+		t.Fatal(err)
+	}
+	if link.LinkType != "refund" || link.FromID != first[0].ID || link.ToID != second[0].ID {
+		t.Fatalf("unexpected link: %+v", link)
+	}
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transaction-links", linkBody(first[0].ID, second[0].ID, "refund")); w.Code != 409 {
+		t.Fatalf("duplicate link should be 409: %d %s", w.Code, w.Body.String())
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/transactions/"+first[0].ID+"/links", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"link_type":"refund"`) {
+		t.Fatalf("transaction links: %d %s", w.Code, w.Body.String())
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/transactions/"+first[0].ID, "")
+	if !strings.Contains(w.Body.String(), `"links":[{`) {
+		t.Fatalf("get transaction should embed links: %s", w.Body.String())
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/transaction-links?transaction_id="+second[0].ID+"&link_type=refund", "")
+	if w.Code != 200 || w.Header().Get("X-Total-Count") != "1" {
+		t.Fatalf("list links: %d %s %v", w.Code, w.Body.String(), w.Header())
+	}
+	if w := request(t, s.Router(), http.MethodDelete, "/api/v1/transaction-links/"+link.ID, ""); w.Code != 204 {
+		t.Fatalf("delete link: %d %s", w.Code, w.Body.String())
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/transactions/"+first[0].ID+"/links", "")
+	if strings.Contains(w.Body.String(), link.ID) {
+		t.Fatalf("link still present: %s", w.Body.String())
+	}
+}
+
+func TestWebhookRedelivery(t *testing.T) {
+	s, _ := newTestServer(t)
+	var mu sync.Mutex
+	count := 0
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		count++
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer receiver.Close()
+	w := request(t, s.Router(), http.MethodPost, "/api/v1/webhooks", `{"name":"receiver","url":"`+receiver.URL+`"}`)
+	if w.Code != 201 {
+		t.Fatalf("create webhook: %d %s", w.Code, w.Body.String())
+	}
+	var hook domain.Webhook
+	if err := json.Unmarshal(w.Body.Bytes(), &hook); err != nil {
+		t.Fatal(err)
+	}
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/webhooks/"+hook.ID+"/test", "")
+	if w.Code != 200 {
+		t.Fatalf("test webhook: %d %s", w.Code, w.Body.String())
+	}
+	var first domain.WebhookDelivery
+	if err := json.Unmarshal(w.Body.Bytes(), &first); err != nil {
+		t.Fatal(err)
+	}
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/webhooks/"+hook.ID+"/deliveries/"+first.ID+"/redeliver", "")
+	if w.Code != 200 {
+		t.Fatalf("redeliver: %d %s", w.Code, w.Body.String())
+	}
+	var second domain.WebhookDelivery
+	if err := json.Unmarshal(w.Body.Bytes(), &second); err != nil {
+		t.Fatal(err)
+	}
+	if !second.Success || second.Event != "webhook.test" || second.ID == first.ID {
+		t.Fatalf("unexpected redelivery: %+v", second)
+	}
+	mu.Lock()
+	got := count
+	mu.Unlock()
+	if got != 2 {
+		t.Fatalf("receiver count = %d, want 2", got)
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/webhooks/"+hook.ID+"/deliveries", "")
+	var deliveries []domain.WebhookDelivery
+	if err := json.Unmarshal(w.Body.Bytes(), &deliveries); err != nil || len(deliveries) != 2 {
+		t.Fatalf("deliveries: %s %v", w.Body.String(), err)
+	}
+}

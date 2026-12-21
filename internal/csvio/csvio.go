@@ -29,12 +29,13 @@ type Record struct {
 	Notes       string   `json:"notes,omitempty"`
 	ExternalID  string   `json:"external_id,omitempty"`
 	Cleared     bool     `json:"cleared,omitempty"`
+	Reconciled  bool     `json:"reconciled,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 }
 
 var exportHeader = []string{
 	"date", "type", "source_id", "target_id", "amount", "currency", "description",
-	"category_id", "budget_id", "notes", "external_id", "cleared", "tags",
+	"category_id", "budget_id", "notes", "external_id", "cleared", "reconciled", "tags",
 }
 
 // columnAliases maps accepted header names (lowercase) to canonical columns.
@@ -187,6 +188,7 @@ func Parse(r io.Reader) ([]Record, error) {
 		rec.Notes = get(row, "notes")
 		rec.ExternalID = get(row, "external_id")
 		rec.Cleared = parseBool(get(row, "cleared"))
+		rec.Reconciled = parseBool(get(row, "reconciled"))
 		rec.Tags = splitTags(get(row, "tags"))
 
 		typ, err := normalizeType(rec.Type)
@@ -256,7 +258,7 @@ func Import(r io.Reader) ([]domain.Transaction, error) {
 			out = append(out, domain.Transaction{
 				ID: uuid.NewString(), GroupID: groupID, Type: typ, SourceID: rec.SourceID, TargetID: rec.TargetID,
 				Amount: money, Description: rec.Description, Date: date, CategoryID: rec.CategoryID,
-				BudgetID: rec.BudgetID, Notes: rec.Notes, ExternalID: rec.ExternalID, Cleared: rec.Cleared,
+				BudgetID: rec.BudgetID, Notes: rec.Notes, ExternalID: rec.ExternalID, Cleared: rec.Cleared, Reconciled: rec.Reconciled,
 				TagIDs: rec.Tags, CreatedAt: time.Now().UTC(),
 			})
 		}
@@ -281,7 +283,7 @@ func Export(w io.Writer, txs []domain.Transaction) error {
 		row := []string{
 			tx.Date.Format(time.RFC3339), string(tx.Type), tx.SourceID, tx.TargetID,
 			tx.Amount.String(), tx.Amount.Currency, tx.Description, tx.CategoryID,
-			tx.BudgetID, tx.Notes, tx.ExternalID, strconv.FormatBool(tx.Cleared), strings.Join(tx.TagIDs, ","),
+			tx.BudgetID, tx.Notes, tx.ExternalID, strconv.FormatBool(tx.Cleared), strconv.FormatBool(tx.Reconciled), strings.Join(tx.TagIDs, ","),
 		}
 		if err := cw.Write(row); err != nil {
 			return err

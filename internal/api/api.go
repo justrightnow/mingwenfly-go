@@ -137,8 +137,14 @@ func (s *Server) Router() http.Handler {
 		r.Get("/transactions/export", s.exportTransactions)
 		r.Get("/transactions/deleted", s.listDeletedTransactions)
 		r.Get("/transactions/{id}", s.getTransaction)
+		r.Put("/transactions/{id}", s.updateTransaction)
 		r.Delete("/transactions/{id}", s.deleteTransaction)
 		r.Post("/transactions/{id}/restore", s.restoreTransaction)
+		r.Post("/transactions/{id}/reconcile", s.reconcileTransaction)
+		r.Get("/transactions/{id}/links", s.getTransactionLinks)
+		r.Post("/transaction-links", s.createTransactionLink)
+		r.Get("/transaction-links", s.listTransactionLinks)
+		r.Delete("/transaction-links/{id}", s.deleteTransactionLink)
 		r.Post("/rules", s.createRule)
 		r.Get("/rules", s.listRules)
 		r.Post("/rules/run", s.runRules)
@@ -165,6 +171,7 @@ func (s *Server) Router() http.Handler {
 		r.Delete("/webhooks/{id}", s.deleteWebhook)
 		r.Post("/webhooks/{id}/test", s.testWebhook)
 		r.Get("/webhooks/{id}/deliveries", s.listWebhookDeliveries)
+		r.Post("/webhooks/{id}/deliveries/{deliveryID}/redeliver", s.redeliverWebhook)
 		r.Get("/notifications", s.listNotifications)
 		r.Post("/notifications/read-all", s.readAllNotifications)
 		r.Post("/notifications/{id}/read", s.readNotification)
@@ -1310,6 +1317,7 @@ type createTransactionRequest struct {
 	Notes        string                 `json:"notes"`
 	PiggyBankID  string                 `json:"piggy_bank_id"`
 	Cleared      bool                   `json:"cleared"`
+	Reconciled   bool                   `json:"reconciled"`
 	RecurrenceID string                 `json:"recurrence_id"`
 }
 
@@ -1366,7 +1374,7 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 		ID: uuid.NewString(), GroupID: groupID, Type: in.Type, SourceID: in.SourceID, TargetID: in.TargetID,
 		Amount: money, Description: in.Description, Date: date, CategoryID: in.CategoryID,
 		BudgetID: in.BudgetID, TagIDs: in.TagIDs, ExternalID: in.ExternalID, Notes: in.Notes,
-		PiggyBankID: in.PiggyBankID, Cleared: in.Cleared, RecurrenceID: in.RecurrenceID, CreatedAt: now,
+		PiggyBankID: in.PiggyBankID, Cleared: in.Cleared, Reconciled: in.Reconciled, RecurrenceID: in.RecurrenceID, CreatedAt: now,
 	}
 	ruleList, _ := s.activeRules(ctx)
 	left = rules.Apply(left, ruleList)
@@ -1570,7 +1578,124 @@ func (s *Server) getTransaction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
+	if links, err := s.store.ListTransactionLinks(r.Context(), tx.ID, ""); err == nil {
+		tx.Links = links
+	}
 	writeJSON(w, http.StatusOK, tx)
+}
+
+type transactionUpdateRequest struct {
+	Description *string   `json:"description"`
+	CategoryID  *string   `json:"category_id"`
+	BudgetID    *string   `json:"budget_id"`
+	Notes       *string   `json:"notes"`
+	Cleared     *bool     `json:"cleared"`
+	Reconciled  *bool     `json:"reconciled"`
+	TagIDs      *[]string `json:"tag_ids"`
+}
+
+func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
+	tx, err := s.store.GetTransaction(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	var in transactionUpdateRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if in.Description != nil {
+		tx.Description = *in.Description
+	}
+	if in.CategoryID != nil {
+		tx.CategoryID = *in.CategoryID
+	}
+	if in.BudgetID != nil {
+		tx.BudgetID = *in.BudgetID
+	}
+	if in.Notes != nil {
+		tx.Notes = *in.Notes
+	}
+	if in.Cleared != nil {
+		tx.Cleared = *in.Cleared
+	}
+	if in.Reconciled != nil {
+		tx.Reconciled = *in.Reconciled
+		if tx.Reconciled && in.Cleared == nil {
+			tx.Cleared = true
+		}
+	}
+	if in.TagIDs != nil {
+		tx.TagIDs = *in.TagIDs
+	}
+	all, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	for _, line := range all {
+		if line.GroupID != tx.GroupID {
+			continue
+		}
+		line.Description, line.CategoryID, line.BudgetID = tx.Description, tx.CategoryID, tx.BudgetID
+		line.Notes, line.Cleared, line.Reconciled = tx.Notes, tx.Cleared, tx.Reconciled
+		if err := s.store.UpdateTransactionMetadata(r.Context(), line); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		if in.TagIDs != nil {
+			if err := s.store.ReplaceTransactionTags(r.Context(), line.ID, tx.TagIDs); err != nil {
+				writeErr(w, http.StatusInternalServerError, err)
+				return
+			}
+		}
+	}
+	updated, err := s.store.GetTransaction(r.Context(), tx.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if links, err := s.store.ListTransactionLinks(r.Context(), updated.ID, ""); err == nil {
+		updated.Links = links
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) reconcileTransaction(w http.ResponseWriter, r *http.Request) {
+	tx, err := s.store.GetTransaction(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	var in struct {
+		Reconciled *bool `json:"reconciled"`
+		Cleared    *bool `json:"cleared"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&in)
+	}
+	reconciled := true
+	if in.Reconciled != nil {
+		reconciled = *in.Reconciled
+	}
+	cleared := reconciled
+	if in.Cleared != nil {
+		cleared = *in.Cleared
+	}
+	if err := s.store.SetTransactionReconciled(r.Context(), tx.ID, reconciled, cleared); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	updated, err := s.store.GetTransaction(r.Context(), tx.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if links, err := s.store.ListTransactionLinks(r.Context(), updated.ID, ""); err == nil {
+		updated.Links = links
+	}
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) deleteTransaction(w http.ResponseWriter, r *http.Request) {
@@ -2455,7 +2580,7 @@ func (s *Server) importTransactions(w http.ResponseWriter, r *http.Request) {
 			Type: typ, SourceID: sourceID, TargetID: targetID, Amount: rec.Amount,
 			Currency: rec.Currency, Description: rec.Description, Date: date.Format(time.RFC3339),
 			CategoryID: categoryID, BudgetID: budgetID, TagIDs: tagIDs, ExternalID: rec.ExternalID,
-			Notes: rec.Notes, Cleared: rec.Cleared,
+			Notes: rec.Notes, Cleared: rec.Cleared, Reconciled: rec.Reconciled,
 		}
 		if _, status, err := s.createTransactionInternal(ctx, in); err != nil {
 			msg := err.Error()

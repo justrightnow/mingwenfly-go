@@ -8,15 +8,15 @@ import (
 type AccountType string
 
 const (
-	AccountAsset       AccountType = "asset"
-	AccountCash        AccountType = "cash"
-	AccountExpense     AccountType = "expense"
-	AccountRevenue     AccountType = "revenue"
-	AccountLiability   AccountType = "liability"
-	AccountDebt        AccountType = "debt"
-	AccountLoan        AccountType = "loan"
-	AccountMortgage    AccountType = "mortgage"
-	AccountCreditCard  AccountType = "credit_card"
+	AccountAsset      AccountType = "asset"
+	AccountCash       AccountType = "cash"
+	AccountExpense    AccountType = "expense"
+	AccountRevenue    AccountType = "revenue"
+	AccountLiability  AccountType = "liability"
+	AccountDebt       AccountType = "debt"
+	AccountLoan       AccountType = "loan"
+	AccountMortgage   AccountType = "mortgage"
+	AccountCreditCard AccountType = "credit_card"
 )
 
 func (a AccountType) Valid() bool {
@@ -142,24 +142,36 @@ type Recurrence struct {
 
 // Transaction is one balanced journal line. A group of two lines forms a complete movement.
 type Transaction struct {
-	ID           string          `json:"id"`
-	GroupID      string          `json:"group_id"`
-	Type         TransactionType `json:"type"`
-	SourceID     string          `json:"source_id"`
-	TargetID     string          `json:"target_id"`
-	Amount       Money           `json:"amount"`
-	Description  string          `json:"description"`
-	Date         time.Time       `json:"date"`
-	CategoryID   string          `json:"category_id,omitempty"`
-	TagIDs       []string        `json:"tag_ids,omitempty"`
-	BudgetID     string          `json:"budget_id,omitempty"`
-	ExternalID   string          `json:"external_id,omitempty"`
-	Notes        string          `json:"notes,omitempty"`
-	PiggyBankID  string          `json:"piggy_bank_id,omitempty"`
-	Cleared      bool            `json:"cleared"`
-	RecurrenceID string          `json:"recurrence_id,omitempty"`
-	CreatedAt    time.Time       `json:"created_at"`
-	UpdatedAt    time.Time       `json:"updated_at,omitempty"`
+	ID           string            `json:"id"`
+	GroupID      string            `json:"group_id"`
+	Type         TransactionType   `json:"type"`
+	SourceID     string            `json:"source_id"`
+	TargetID     string            `json:"target_id"`
+	Amount       Money             `json:"amount"`
+	Description  string            `json:"description"`
+	Date         time.Time         `json:"date"`
+	CategoryID   string            `json:"category_id,omitempty"`
+	TagIDs       []string          `json:"tag_ids,omitempty"`
+	BudgetID     string            `json:"budget_id,omitempty"`
+	ExternalID   string            `json:"external_id,omitempty"`
+	Notes        string            `json:"notes,omitempty"`
+	PiggyBankID  string            `json:"piggy_bank_id,omitempty"`
+	Cleared      bool              `json:"cleared"`
+	Reconciled   bool              `json:"reconciled"`
+	RecurrenceID string            `json:"recurrence_id,omitempty"`
+	CreatedAt    time.Time         `json:"created_at"`
+	UpdatedAt    time.Time         `json:"updated_at,omitempty"`
+	Links        []TransactionLink `json:"links,omitempty"`
+}
+
+// TransactionLink relates two transactions (refund, related, duplicate, ...).
+type TransactionLink struct {
+	ID        string    `json:"id"`
+	FromID    string    `json:"from_id"`
+	ToID      string    `json:"to_id"`
+	LinkType  string    `json:"link_type"`
+	Notes     string    `json:"notes,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // PiggyBank tracks money set aside towards a named goal.

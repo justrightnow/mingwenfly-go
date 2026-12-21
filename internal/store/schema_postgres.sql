@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     notes TEXT NOT NULL DEFAULT '',
     piggy_bank_id TEXT,
     cleared INTEGER NOT NULL DEFAULT 0,
+    reconciled INTEGER NOT NULL DEFAULT 0,
     recurrence_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT,
@@ -225,3 +226,14 @@ CREATE TABLE IF NOT EXISTS notifications (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications(read, created_at);
+
+CREATE TABLE IF NOT EXISTS transaction_links (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
+    from_transaction_id TEXT NOT NULL,
+    to_transaction_id TEXT NOT NULL,
+    link_type TEXT NOT NULL DEFAULT 'related',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(owner_id, from_transaction_id, to_transaction_id, link_type)
+);

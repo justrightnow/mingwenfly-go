@@ -40,6 +40,14 @@ func (w *Webhook) SendWithResult(ctx context.Context, event string, payload any)
 	if err != nil {
 		return DeliveryResult{}, err
 	}
+	return w.SendRaw(ctx, body)
+}
+
+// SendRaw posts an already-serialized JSON body to the configured webhook URL.
+func (w *Webhook) SendRaw(ctx context.Context, body []byte) (DeliveryResult, error) {
+	if w.URL == "" {
+		return DeliveryResult{}, nil
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body))
 	if err != nil {
 		return DeliveryResult{}, err

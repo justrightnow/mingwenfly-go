@@ -11,11 +11,11 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 - ✅ Withdrawal, deposit, transfer, opening balance
 - ✅ Balance updates and insufficient-funds check on `/transfers`
 - ✅ Additional Firefly account types (debt, loan, mortgage, credit card)
-- 🟡 Reconciliation transaction type
+- ✅ Reconciliation transaction type
 - ✅ Soft delete / restore with balance reversal (whole group)
 - ⬜ Transaction splits (multiple journals in one group)
-- ⬜ Transaction links (refund, related, etc.)
-- ⬜ Reconciliation workflow / cleared vs reconciled state
+- ✅ Transaction links (refund, related, etc.)
+- ✅ Reconciliation workflow / cleared vs reconciled state (`POST /transactions/{id}/reconcile`, `PUT /transactions/{id}`)
 
 ## 2. Categories, tags, budgets
 
@@ -46,7 +46,7 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 
 - ✅ Multiple triggers and actions per rule (legacy single fields still supported)
 - ✅ Operators: equals, not_equals, contains, not_contains, starts_with, ends_with, regex, numeric comparisons, before/after, is_empty/is_not_empty
-- ✅ Actions: category, budget, description, notes, add/remove tag, cleared, stop_processing
+- ✅ Actions: category, budget, description, notes, add/remove tag, cleared, reconciled, stop_processing
 - ✅ Rule groups applied to rule evaluation (inactive groups skipped)
 - ✅ Run rules against existing transactions (`POST /rules/run`, dry-run supported)
 
@@ -70,14 +70,15 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 - ✅ REST JSON API and OpenAPI 3 document
 - ✅ List filtering, pagination (`limit`, `offset`), sorting and search on main list endpoints
 - ✅ `X-Total-Count` header for list responses
-- ⬜ User profile endpoint and user management
+- ✅ User profile endpoint and user management
 
 ## 9. Webhooks and notifications
 
 - ✅ Multiple webhooks with event subscriptions and wildcards
 - ✅ Delivery log (`GET /webhooks/{id}/deliveries`) and test endpoint
 - ✅ In-app notifications (`GET /notifications`, read/read-all/delete) with recurrence and budget alerts
-- 🟡 Legacy env webhook retained; no automatic retry/redelivery endpoint
+- ✅ Manual redelivery endpoint (`POST /webhooks/{id}/deliveries/{deliveryID}/redeliver`)
+- 🟡 Legacy env webhook retained; no scheduled automatic retry
 
 ## 10. Multi-user and permissions
 

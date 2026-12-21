@@ -70,3 +70,37 @@ commit push
 CI / test
 Failed  也解决一下，老收到失败告警邮件
 ```
+
+### 5. 继续补齐 Firefly 差异
+
+- 日期时间：2026-12-21
+- 所属会话存档：[Firefly III 兼容功能补齐](2026-12-21-firefly兼容功能补齐.md)
+- 任务类型：功能开发
+- 涉及模块：后端、存储、规则引擎、CSV、Webhook、REST API
+- 是否涉及代码修改：是
+- 状态：已完成
+- 关键词/标签：Firefly III、批次 10、交易关联、对账、Webhook 重投
+- 关联 PR/Issue：https://github.com/firefly-iii/firefly-iii
+- 备注：实现交易关联、对账流程、交易更新接口与 Webhook 手动重投，并补充测试与文档
+
+```text
+继续
+```
+
+## 文档撰写
+
+### 6. 补充中文 README
+
+- 日期时间：2026-12-21
+- 所属会话存档：[Firefly III 兼容功能补齐](2026-12-21-firefly兼容功能补齐.md)
+- 任务类型：文档撰写
+- 涉及模块：文档
+- 是否涉及代码修改：否
+- 状态：已完成
+- 关键词/标签：README、中文文档
+- 关联 PR/Issue：无
+- 备注：新增 README.zh-CN.md，并在英文 README 中添加入口
+
+```text
+补上中文readme
+```

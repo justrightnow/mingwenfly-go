@@ -16,7 +16,7 @@ import (
 // SupportedFields lists transaction fields usable in rule triggers.
 var SupportedFields = []string{
 	"description", "source_id", "target_id", "type", "category_id", "budget_id",
-	"notes", "external_id", "amount", "currency", "date", "cleared", "tag_ids",
+	"notes", "external_id", "amount", "currency", "date", "cleared", "reconciled", "tag_ids",
 }
 
 // SupportedOperators lists trigger operators.
@@ -29,7 +29,7 @@ var SupportedOperators = []string{
 // SupportedActionFields lists rule action fields.
 var SupportedActionFields = []string{
 	"category_id", "budget_id", "description", "notes", "tag_id", "add_tag",
-	"remove_tag", "cleared", "stop_processing",
+	"remove_tag", "cleared", "reconciled", "stop_processing",
 }
 
 func contains(list []string, want string) bool {
@@ -110,9 +110,9 @@ func Validate(r domain.Rule) error {
 		if !contains(SupportedActionFields, field) {
 			return fmt.Errorf("action %d: unsupported field %q", i+1, action.Field)
 		}
-		if field == "cleared" {
+		if field == "cleared" || field == "reconciled" {
 			if _, err := strconv.ParseBool(strings.ToLower(strings.TrimSpace(action.Value))); err != nil {
-				return fmt.Errorf("action %d: cleared requires a boolean value", i+1)
+				return fmt.Errorf("action %d: %s requires a boolean value", i+1, field)
 			}
 		}
 	}
@@ -145,6 +145,8 @@ func fieldValue(tx domain.Transaction, field string) string {
 		return tx.Date.Format(time.RFC3339)
 	case "cleared":
 		return strconv.FormatBool(tx.Cleared)
+	case "reconciled":
+		return strconv.FormatBool(tx.Reconciled)
 	case "tag_ids":
 		return strings.Join(tx.TagIDs, ",")
 	default:
@@ -258,6 +260,10 @@ func Apply(tx domain.Transaction, ruleList []domain.Rule) domain.Transaction {
 			case "cleared":
 				if value, err := strconv.ParseBool(strings.ToLower(strings.TrimSpace(action.Value))); err == nil {
 					tx.Cleared = value
+				}
+			case "reconciled":
+				if value, err := strconv.ParseBool(strings.ToLower(strings.TrimSpace(action.Value))); err == nil {
+					tx.Reconciled = value
 				}
 			case "stop_processing":
 				stop = true

@@ -81,8 +81,8 @@ func TestApplyOperatorsAndStopProcessing(t *testing.T) {
 
 	stop := domain.Rule{
 		Name: "stop", Enabled: true, Priority: 1,
-		Triggers: []domain.RuleTrigger{{Field: "description", Operator: "contains", Value: "coffee"}},
-		Actions:  []domain.RuleAction{{Field: "description", Value: "rewritten"}},
+		Triggers:       []domain.RuleTrigger{{Field: "description", Operator: "contains", Value: "coffee"}},
+		Actions:        []domain.RuleAction{{Field: "description", Value: "rewritten"}},
 		StopProcessing: true,
 	}
 	later := domain.Rule{
