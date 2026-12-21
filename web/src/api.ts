@@ -215,6 +215,7 @@ export interface WebhookDelivery {
   response_body?: string;
   error?: string;
   success: boolean;
+  attempts?: number;
   duration_ms: number;
   created_at: string;
 }

@@ -115,7 +115,7 @@ Failed  也解决一下，老收到失败告警邮件
 - 状态：已完成
 - 关键词/标签：Firefly III、批次 11、交易拆分
 - 关联 PR/Issue：https://github.com/firefly-iii/firefly-iii
-- 备注：实现 splits 创建、多对分录校验与余额回滚、按对统计；新增预算、规则、周期交易、Webhook、通知前端页面；并实现自动预算重置与可用预算接口
+- 备注：实现 splits 创建、多对分录校验与余额回滚、按对统计；新增预算、规则、周期交易、Webhook、通知前端页面；实现自动预算重置与可用预算接口，并增加 Webhook 自动重试
 
 ```text
 继续

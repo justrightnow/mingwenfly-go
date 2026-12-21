@@ -402,6 +402,7 @@ export function WebhooksPage() {
                       <span className={`badge${delivery.success ? ' badge--asset' : ' badge--expense'}`}>
                         {delivery.success ? `成功 · ${delivery.status_code}` : delivery.error || `失败 · ${delivery.status_code}`}
                       </span>
+                      <span className="cell-sub">尝试 {delivery.attempts} 次</span>
                     </td>
                     <td className="num mono">{delivery.duration_ms}ms</td>
                     <td className="actions-col">

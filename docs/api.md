@@ -79,7 +79,9 @@ Webhook events use JSON with `event`, `payload`, and `sent_at`. Supported
 events are `transaction.created`, `recurrence.executed`, `budget.over_budget`
 and `webhook.test`. Webhooks configured through the API are stored in the
 database, delivered with an optional `X-Webhook-Secret` header, and every
-attempt is recorded in the delivery log. The legacy `WEBHOOK_URL` environment
+delivery is recorded in the delivery log. Failed deliveries are retried
+automatically up to 3 attempts with short backoff; the delivery record exposes
+`attempts`. The legacy `WEBHOOK_URL` environment
 webhook continues to receive all events. Recurrence execution and budget
 overruns also create in-app notifications; failed webhook deliveries create an
 error notification.

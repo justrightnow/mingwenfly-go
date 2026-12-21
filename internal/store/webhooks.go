@@ -126,8 +126,11 @@ func (s *Store) CreateWebhookDelivery(ctx context.Context, d domain.WebhookDeliv
 	if d.CreatedAt.IsZero() {
 		d.CreatedAt = time.Now().UTC()
 	}
-	err := s.exec(ctx, `INSERT INTO webhook_deliveries(id,owner_id,webhook_id,event,url,payload,status_code,response_body,error,success,duration_ms,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-		d.ID, s.owner(ctx), d.WebhookID, d.Event, d.URL, d.Payload, d.StatusCode, d.ResponseBody, d.Error, boolInt(d.Success), d.DurationMS, d.CreatedAt.Format(time.RFC3339Nano))
+	if d.Attempts <= 0 {
+		d.Attempts = 1
+	}
+	err := s.exec(ctx, `INSERT INTO webhook_deliveries(id,owner_id,webhook_id,event,url,payload,status_code,response_body,error,success,attempts,duration_ms,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		d.ID, s.owner(ctx), d.WebhookID, d.Event, d.URL, d.Payload, d.StatusCode, d.ResponseBody, d.Error, boolInt(d.Success), d.Attempts, d.DurationMS, d.CreatedAt.Format(time.RFC3339Nano))
 	return d, err
 }
 
@@ -135,8 +138,8 @@ func (s *Store) GetWebhookDelivery(ctx context.Context, id string) (domain.Webho
 	var d domain.WebhookDelivery
 	var created string
 	var success int
-	err := s.queryRow(ctx, `SELECT id,webhook_id,event,url,payload,status_code,response_body,error,success,duration_ms,created_at FROM webhook_deliveries WHERE id=? AND owner_id=?`, id, s.owner(ctx)).
-		Scan(&d.ID, &d.WebhookID, &d.Event, &d.URL, &d.Payload, &d.StatusCode, &d.ResponseBody, &d.Error, &success, &d.DurationMS, &created)
+	err := s.queryRow(ctx, `SELECT id,webhook_id,event,url,payload,status_code,response_body,error,success,attempts,duration_ms,created_at FROM webhook_deliveries WHERE id=? AND owner_id=?`, id, s.owner(ctx)).
+		Scan(&d.ID, &d.WebhookID, &d.Event, &d.URL, &d.Payload, &d.StatusCode, &d.ResponseBody, &d.Error, &success, &d.Attempts, &d.DurationMS, &created)
 	if err != nil {
 		return domain.WebhookDelivery{}, err
 	}
@@ -149,7 +152,7 @@ func (s *Store) ListWebhookDeliveries(ctx context.Context, webhookID string, lim
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	query := `SELECT id,webhook_id,event,url,payload,status_code,response_body,error,success,duration_ms,created_at FROM webhook_deliveries WHERE owner_id=?`
+	query := `SELECT id,webhook_id,event,url,payload,status_code,response_body,error,success,attempts,duration_ms,created_at FROM webhook_deliveries WHERE owner_id=?`
 	args := []any{s.owner(ctx)}
 	if webhookID != "" {
 		query += ` AND webhook_id=?`
@@ -167,7 +170,7 @@ func (s *Store) ListWebhookDeliveries(ctx context.Context, webhookID string, lim
 		var d domain.WebhookDelivery
 		var created string
 		var success int
-		if err := rows.Scan(&d.ID, &d.WebhookID, &d.Event, &d.URL, &d.Payload, &d.StatusCode, &d.ResponseBody, &d.Error, &success, &d.DurationMS, &created); err != nil {
+		if err := rows.Scan(&d.ID, &d.WebhookID, &d.Event, &d.URL, &d.Payload, &d.StatusCode, &d.ResponseBody, &d.Error, &success, &d.Attempts, &d.DurationMS, &created); err != nil {
 			return nil, err
 		}
 		d.Success = success != 0

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -77,17 +78,37 @@ func (s *Server) dispatchEvent(ctx context.Context, event string, payload any) {
 	}
 }
 
+const webhookMaxAttempts = 3
+
 func (s *Server) deliverWebhook(ctx context.Context, hook domain.Webhook, event string, payload any) domain.WebhookDelivery {
 	client := &notify.Webhook{URL: hook.URL, Secret: hook.Secret}
-	result, err := client.SendWithResult(ctx, event, payload)
+	body, _ := json.Marshal(map[string]any{"event": event, "payload": payload, "sent_at": time.Now().UTC()})
+	var result notify.DeliveryResult
+	var err error
+	attempts := 0
+	for attempts < webhookMaxAttempts {
+		attempts++
+		result, err = client.SendRaw(ctx, body)
+		if err == nil {
+			break
+		}
+		if attempts < webhookMaxAttempts {
+			select {
+			case <-ctx.Done():
+				attempts = webhookMaxAttempts
+			case <-time.After(time.Duration(attempts) * 100 * time.Millisecond):
+			}
+		}
+	}
 	delivery := domain.WebhookDelivery{
 		WebhookID:    hook.ID,
 		Event:        event,
 		URL:          hook.URL,
-		Payload:      result.Body,
+		Payload:      string(body),
 		StatusCode:   result.StatusCode,
 		ResponseBody: result.ResponseBody,
 		Success:      err == nil,
+		Attempts:     attempts,
 		DurationMS:   result.DurationMS,
 	}
 	if err != nil {
@@ -97,7 +118,7 @@ func (s *Server) deliverWebhook(ctx context.Context, hook domain.Webhook, event 
 	if err != nil {
 		_, _ = s.store.CreateNotification(ctx, domain.Notification{
 			Title:   "Webhook delivery failed",
-			Message: fmt.Sprintf("%s to %s failed: %s", event, hook.URL, err.Error()),
+			Message: fmt.Sprintf("%s to %s failed after %d attempt(s): %s", event, hook.URL, attempts, err.Error()),
 			Type:    "error",
 		})
 	}
@@ -341,6 +362,7 @@ func (s *Server) redeliverWebhook(w http.ResponseWriter, r *http.Request) {
 		StatusCode:   result.StatusCode,
 		ResponseBody: result.ResponseBody,
 		Success:      sendErr == nil,
+		Attempts:     1,
 		DurationMS:   result.DurationMS,
 	}
 	if sendErr != nil {

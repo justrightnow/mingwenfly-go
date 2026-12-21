@@ -145,7 +145,7 @@ curl http://localhost:8080/api/v1/accounts
 ### 9. Webhook 与通知
 
 - 数据库管理多个 Webhook，支持事件订阅与 `transaction.*` 通配符。
-- 记录每次投递日志，支持测试发送与手动重投：
+- 投递失败时自动重试（最多 3 次，记录尝试次数），并支持测试发送与手动重投：
   `POST /api/v1/webhooks/{id}/deliveries/{deliveryID}/redeliver`。
 - 支持事件：`transaction.created`、`recurrence.executed`、`budget.over_budget`、`webhook.test`。
 - 周期交易执行、预算超支、Webhook 投递失败会生成站内通知。

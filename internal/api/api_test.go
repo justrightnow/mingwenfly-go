@@ -1314,7 +1314,7 @@ func TestWebhooksDeliveriesNotificationsAndBudgetAlert(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &failDeliveries); err != nil {
 		t.Fatal(err)
 	}
-	if len(failDeliveries) != 1 || failDeliveries[0].Success || failDeliveries[0].StatusCode != 500 || failDeliveries[0].Error == "" {
+	if len(failDeliveries) != 1 || failDeliveries[0].Success || failDeliveries[0].StatusCode != 500 || failDeliveries[0].Error == "" || failDeliveries[0].Attempts != 3 {
 		t.Fatalf("unexpected failing deliveries: %+v", failDeliveries)
 	}
 	w = request(t, s.Router(), http.MethodGet, "/api/v1/notifications?unread=true", "")
@@ -2085,5 +2085,50 @@ func TestAutoBudgetAndAvailableBudget(t *testing.T) {
 
 	if w := request(t, s.Router(), http.MethodPost, "/api/v1/budgets", `{"name":"bad","amount":"10.00","currency":"CNY","auto_budget_type":"reset","auto_budget_period":"hourly"}`); w.Code != 400 {
 		t.Fatalf("invalid auto budget period should fail: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestWebhookAutomaticRetry(t *testing.T) {
+	s, _ := newTestServer(t)
+	var mu sync.Mutex
+	calls := 0
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("try again"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer receiver.Close()
+
+	w := request(t, s.Router(), http.MethodPost, "/api/v1/webhooks", `{"name":"flaky","url":"`+receiver.URL+`"}`)
+	if w.Code != 201 {
+		t.Fatalf("create webhook: %d %s", w.Code, w.Body.String())
+	}
+	var hook domain.Webhook
+	if err := json.Unmarshal(w.Body.Bytes(), &hook); err != nil {
+		t.Fatal(err)
+	}
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/webhooks/"+hook.ID+"/test", "")
+	if w.Code != 200 {
+		t.Fatalf("test webhook: %d %s", w.Code, w.Body.String())
+	}
+	var delivery domain.WebhookDelivery
+	if err := json.Unmarshal(w.Body.Bytes(), &delivery); err != nil {
+		t.Fatal(err)
+	}
+	if !delivery.Success || delivery.Attempts != 2 || delivery.StatusCode != 200 {
+		t.Fatalf("expected success on second attempt: %+v", delivery)
+	}
+	mu.Lock()
+	got := calls
+	mu.Unlock()
+	if got != 2 {
+		t.Fatalf("receiver calls = %d, want 2", got)
 	}
 }

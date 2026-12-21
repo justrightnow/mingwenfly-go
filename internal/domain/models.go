@@ -273,6 +273,7 @@ type WebhookDelivery struct {
 	ResponseBody string    `json:"response_body,omitempty"`
 	Error        string    `json:"error,omitempty"`
 	Success      bool      `json:"success"`
+	Attempts     int       `json:"attempts"`
 	DurationMS   int64     `json:"duration_ms"`
 	CreatedAt    time.Time `json:"created_at"`
 }

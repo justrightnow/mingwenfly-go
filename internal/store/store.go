@@ -127,6 +127,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		{"rule_groups", "owner_id", "TEXT NOT NULL DEFAULT ''"},
 		{"webhooks", "owner_id", "TEXT NOT NULL DEFAULT ''"},
 		{"webhook_deliveries", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"webhook_deliveries", "attempts", "INTEGER NOT NULL DEFAULT 1"},
 		{"notifications", "owner_id", "TEXT NOT NULL DEFAULT ''"},
 		{"transactions", "reconciled", "INTEGER NOT NULL DEFAULT 0"},
 		{"transaction_links", "owner_id", "TEXT NOT NULL DEFAULT ''"},

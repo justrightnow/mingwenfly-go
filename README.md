@@ -114,7 +114,7 @@ restore helpers are available via `make backup` and `make restore FILE=...`.
 
 Items 1–10 are implemented in the current milestone, including OpenAPI,
 transaction links, reconciliation workflow, transaction splits, auto-budgets,
-webhook redelivery and per-user data isolation. Remaining gaps are tracked in
+webhook retries/redelivery and per-user data isolation. Remaining gaps are tracked in
 [`docs/firefly-parity.md`](docs/firefly-parity.md).
 
 ## License

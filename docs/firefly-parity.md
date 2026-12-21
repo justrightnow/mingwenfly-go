@@ -78,7 +78,7 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 - ✅ Delivery log (`GET /webhooks/{id}/deliveries`) and test endpoint
 - ✅ In-app notifications (`GET /notifications`, read/read-all/delete) with recurrence and budget alerts
 - ✅ Manual redelivery endpoint (`POST /webhooks/{id}/deliveries/{deliveryID}/redeliver`)
-- 🟡 Legacy env webhook retained; no scheduled automatic retry
+- ✅ Automatic retry with backoff (up to 3 attempts; `attempts` recorded per delivery) and legacy env webhook retained
 
 ## 10. Multi-user and permissions
 
