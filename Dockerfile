@@ -13,10 +13,10 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mingwenfly ./cmd/server
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -H app
+RUN apk add --no-cache ca-certificates tzdata && adduser -D -H app \
+    && mkdir -p /data/uploads && chown -R app:app /data
 WORKDIR /app
 COPY --from=builder /out/mingwenfly /usr/local/bin/mingwenfly
-COPY web /app/web
 COPY --from=web /web/dist /app/web/dist
 USER app
 ENV PORT=8080 DB_DRIVER=sqlite DB_DSN=/data/mingwenfly.db STATIC_DIR=/app/web/dist UPLOAD_DIR=/data/uploads

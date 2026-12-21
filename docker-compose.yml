@@ -7,7 +7,7 @@ services:
       PORT: "8080"
       DB_DRIVER: "sqlite"
       DB_DSN: "/data/mingwenfly.db"
-      STATIC_DIR: "/app/web"
+      STATIC_DIR: "/app/web/dist"
       UPLOAD_DIR: "/data/uploads"
       BOOTSTRAP_EMAIL: "${BOOTSTRAP_EMAIL:-}"
       BOOTSTRAP_PASSWORD: "${BOOTSTRAP_PASSWORD:-}"

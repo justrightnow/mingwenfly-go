@@ -1,0 +1,14 @@
+.git
+.github
+.env
+.bin
+bin
+backups
+data
+docs
+web/node_modules
+web/dist
+*.db
+*.out
+AGENTS.md
+CLAUDE.md

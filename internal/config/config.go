@@ -30,6 +30,7 @@ func Load() Config {
 		BootstrapPassword: get("BOOTSTRAP_PASSWORD", ""),
 		WebhookURL:        get("WEBHOOK_URL", ""),
 		WebhookSecret:     get("WEBHOOK_SECRET", ""),
+		UploadDir:         get("UPLOAD_DIR", "data/uploads"),
 	}
 }
 
