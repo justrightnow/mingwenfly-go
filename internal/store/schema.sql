@@ -32,7 +32,10 @@ CREATE TABLE IF NOT EXISTS budgets (
     start_date TEXT NOT NULL,
     end_date TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1,
-    notes TEXT NOT NULL DEFAULT ''
+    notes TEXT NOT NULL DEFAULT '',
+    auto_budget_type TEXT NOT NULL DEFAULT 'none',
+    auto_budget_amount TEXT NOT NULL DEFAULT '',
+    auto_budget_period TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS transactions (

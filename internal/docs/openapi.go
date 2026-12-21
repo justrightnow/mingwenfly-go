@@ -138,6 +138,9 @@ func Handler() http.Handler {
 			"/api/v1/notifications/read-all": map[string]any{
 				"post": operation("ReadAllNotifications", "Mark all notifications as read", "none"),
 			},
+			"/api/v1/available-budgets": map[string]any{
+				"get": operation("AvailableBudgets", "Get total available budget and spending (optional currency, date_from, date_to)", "object"),
+			},
 			"/api/v1/reports/summary": map[string]any{
 				"get": operation("Summary", "Get totals and net worth (optional date_from, date_to, currency)", "object"),
 			},

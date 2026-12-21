@@ -13,6 +13,9 @@ interface BudgetForm {
   end_date: string;
   active: boolean;
   notes: string;
+  auto_budget_type: string;
+  auto_budget_amount: string;
+  auto_budget_period: string;
 }
 
 function monthRange(): { start: string; end: string } {
@@ -32,6 +35,9 @@ function emptyForm(): BudgetForm {
     end_date: range.end,
     active: true,
     notes: '',
+    auto_budget_type: 'none',
+    auto_budget_amount: '',
+    auto_budget_period: 'monthly',
   };
 }
 
@@ -95,6 +101,9 @@ export function BudgetsPage() {
       end_date: budget.end_date.slice(0, 10),
       active: budget.active,
       notes: budget.notes ?? '',
+      auto_budget_type: budget.auto_budget_type || 'none',
+      auto_budget_amount: budget.auto_budget_amount ?? '',
+      auto_budget_period: budget.auto_budget_period || 'monthly',
     });
     setFormError('');
     setFormOpen(true);
@@ -127,6 +136,9 @@ export function BudgetsPage() {
       end_date: `${form.end_date}T23:59:59Z`,
       active: form.active,
       notes: form.notes.trim(),
+      auto_budget_type: form.auto_budget_type,
+      auto_budget_amount: form.auto_budget_type === 'reset' ? form.auto_budget_amount.trim() : '',
+      auto_budget_period: form.auto_budget_type === 'reset' ? form.auto_budget_period : '',
     };
     setSaving(true);
     try {
@@ -366,6 +378,39 @@ export function BudgetsPage() {
               onChange={(e) => setForm({ ...form, end_date: e.target.value })}
             />
           </Field>
+          <Field label="自动预算">
+            <Select
+              value={form.auto_budget_type}
+              onChange={(e) => setForm({ ...form, auto_budget_type: e.target.value })}
+            >
+              <option value="none">不自动重置</option>
+              <option value="reset">周期结束后自动重置</option>
+            </Select>
+          </Field>
+          {form.auto_budget_type === 'reset' ? (
+            <>
+              <Field label="每周期金额" hint="留空则沿用当前预算金额">
+                <Input
+                  inputMode="decimal"
+                  value={form.auto_budget_amount}
+                  onChange={(e) => setForm({ ...form, auto_budget_amount: e.target.value })}
+                  placeholder={form.amount || '2000.00'}
+                />
+              </Field>
+              <Field label="自动周期">
+                <Select
+                  value={form.auto_budget_period}
+                  onChange={(e) => setForm({ ...form, auto_budget_period: e.target.value })}
+                >
+                  <option value="daily">每天</option>
+                  <option value="weekly">每周</option>
+                  <option value="monthly">每月</option>
+                  <option value="quarterly">每季度</option>
+                  <option value="yearly">每年</option>
+                </Select>
+              </Field>
+            </>
+          ) : null}
           <Field label="备注" className="span-2">
             <TextArea
               rows={3}

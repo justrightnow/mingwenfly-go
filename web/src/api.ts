@@ -72,6 +72,9 @@ export interface Budget {
   end_date: string;
   active: boolean;
   notes?: string;
+  auto_budget_type?: string;
+  auto_budget_amount?: string;
+  auto_budget_period?: string;
 }
 
 export interface BudgetUsage extends Budget {
@@ -90,6 +93,21 @@ export interface BudgetInput {
   end_date: string;
   active?: boolean;
   notes?: string;
+  auto_budget_type?: string;
+  auto_budget_amount?: string;
+  auto_budget_period?: string;
+}
+
+export interface AvailableBudget {
+  currency: string;
+  available: string;
+  spent: string;
+  remaining: string;
+  percent: number;
+  over_budget: boolean;
+  budget_count: number;
+  date_from?: string;
+  date_to?: string;
 }
 
 export interface RuleTrigger {
@@ -362,6 +380,8 @@ export const api = {
     request<Category>('/categories', { method: 'POST', body: JSON.stringify({ name }) }),
 
   budgets: () => list<BudgetUsage>('/budgets'),
+  availableBudgets: (currency?: string) =>
+    request<AvailableBudget>(`/available-budgets${buildQuery({ currency })}`),
   createBudget: (input: BudgetInput) =>
     request<Budget>('/budgets', { method: 'POST', body: JSON.stringify(input) }),
   updateBudget: (id: string, input: BudgetInput) =>

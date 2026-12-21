@@ -77,14 +77,17 @@ type Tag struct {
 
 // BudgetLimit defines a spending cap for a date range.
 type BudgetLimit struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Amount    string    `json:"amount"`
-	Currency  string    `json:"currency"`
-	StartDate time.Time `json:"start_date"`
-	EndDate   time.Time `json:"end_date"`
-	Active    bool      `json:"active"`
-	Notes     string    `json:"notes,omitempty"`
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	Amount           string    `json:"amount"`
+	Currency         string    `json:"currency"`
+	StartDate        time.Time `json:"start_date"`
+	EndDate          time.Time `json:"end_date"`
+	Active           bool      `json:"active"`
+	Notes            string    `json:"notes,omitempty"`
+	AutoBudgetType   string    `json:"auto_budget_type,omitempty"`
+	AutoBudgetAmount string    `json:"auto_budget_amount,omitempty"`
+	AutoBudgetPeriod string    `json:"auto_budget_period,omitempty"`
 }
 
 // RuleTrigger is one condition of a rule.

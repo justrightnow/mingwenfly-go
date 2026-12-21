@@ -180,6 +180,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/reports/categories", s.categoryReport)
 		r.Get("/reports/monthly", s.monthlyReport)
 		r.Get("/reports/budgets", s.budgetReport)
+		r.Get("/available-budgets", s.availableBudgets)
 		r.Get("/reports/accounts", s.accountReport)
 		r.Get("/reports/tags", s.tagReport)
 		r.Get("/reports/net-worth", s.netWorthReport)
@@ -759,6 +760,26 @@ func (s *Server) updateBudget(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	if in.AutoBudgetType != "" || in.AutoBudgetAmount != "" || in.AutoBudgetPeriod != "" {
+		typIn := in.AutoBudgetType
+		if typIn == "" {
+			typIn = next.AutoBudgetType
+		}
+		amountIn := in.AutoBudgetAmount
+		if amountIn == "" {
+			amountIn = next.AutoBudgetAmount
+		}
+		periodIn := in.AutoBudgetPeriod
+		if periodIn == "" {
+			periodIn = next.AutoBudgetPeriod
+		}
+		autoType, autoAmount, autoPeriod, err := normalizeAutoBudget(typIn, amountIn, periodIn, next.Amount)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		next.AutoBudgetType, next.AutoBudgetAmount, next.AutoBudgetPeriod = autoType, autoAmount, autoPeriod
+	}
 	out, err := s.store.UpdateBudget(r.Context(), next)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -1063,13 +1084,16 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 }
 
 type budgetRequest struct {
-	Name      string    `json:"name"`
-	Amount    string    `json:"amount"`
-	Currency  string    `json:"currency"`
-	StartDate time.Time `json:"start_date"`
-	EndDate   time.Time `json:"end_date"`
-	Active    *bool     `json:"active"`
-	Notes     *string   `json:"notes"`
+	Name             string    `json:"name"`
+	Amount           string    `json:"amount"`
+	Currency         string    `json:"currency"`
+	StartDate        time.Time `json:"start_date"`
+	EndDate          time.Time `json:"end_date"`
+	Active           *bool     `json:"active"`
+	Notes            *string   `json:"notes"`
+	AutoBudgetType   string    `json:"auto_budget_type"`
+	AutoBudgetAmount string    `json:"auto_budget_amount"`
+	AutoBudgetPeriod string    `json:"auto_budget_period"`
 }
 
 type budgetUsage struct {
@@ -1084,6 +1108,76 @@ type budgetUsage struct {
 func monthStart(t time.Time) time.Time {
 	u := t.UTC()
 	return time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
+var autoBudgetPeriods = map[string]bool{
+	"daily": true, "weekly": true, "monthly": true, "quarterly": true, "yearly": true,
+}
+
+func normalizeAutoBudget(typ, amount, period, fallbackAmount string) (string, string, string, error) {
+	typ = strings.ToLower(strings.TrimSpace(typ))
+	if typ == "" || typ == "none" {
+		return "none", "", "", nil
+	}
+	if typ != "reset" {
+		return "", "", "", errors.New("auto_budget_type must be none or reset")
+	}
+	period = strings.ToLower(strings.TrimSpace(period))
+	if period == "" {
+		period = "monthly"
+	}
+	if !autoBudgetPeriods[period] {
+		return "", "", "", errors.New("auto_budget_period must be daily, weekly, monthly, quarterly or yearly")
+	}
+	amount = strings.TrimSpace(amount)
+	if amount == "" {
+		amount = fallbackAmount
+	}
+	d, err := decimal.NewFromString(amount)
+	if err != nil || !d.IsPositive() {
+		return "", "", "", errors.New("auto_budget_amount must be a positive decimal")
+	}
+	return "reset", amount, period, nil
+}
+
+func nextBudgetPeriod(end time.Time, period string) (time.Time, time.Time) {
+	start := end.UTC().Add(time.Second)
+	var next time.Time
+	switch period {
+	case "daily":
+		next = start.AddDate(0, 0, 1)
+	case "weekly":
+		next = start.AddDate(0, 0, 7)
+	case "monthly":
+		next = start.AddDate(0, 1, 0)
+	case "quarterly":
+		next = start.AddDate(0, 3, 0)
+	default:
+		next = start.AddDate(1, 0, 0)
+	}
+	return start, next.Add(-time.Second)
+}
+
+// rolloverBudget advances an expired auto-budget to its current period and
+// resets its amount to the configured auto-budget amount.
+func (s *Server) rolloverBudget(ctx context.Context, b domain.BudgetLimit) domain.BudgetLimit {
+	if b.AutoBudgetType != "reset" || !b.Active || b.EndDate.IsZero() {
+		return b
+	}
+	now := time.Now().UTC()
+	if !b.EndDate.Before(now) {
+		return b
+	}
+	for i := 0; i < 5000 && b.EndDate.Before(now); i++ {
+		b.StartDate, b.EndDate = nextBudgetPeriod(b.EndDate, b.AutoBudgetPeriod)
+	}
+	if b.AutoBudgetAmount != "" {
+		b.Amount = b.AutoBudgetAmount
+	}
+	if updated, err := s.store.UpdateBudget(ctx, b); err == nil {
+		return updated
+	}
+	return b
 }
 
 func validateBudget(name, amount, currency string, start, end time.Time) error {
@@ -1167,6 +1261,12 @@ func (s *Server) createBudget(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
+	autoType, autoAmount, autoPeriod, err := normalizeAutoBudget(in.AutoBudgetType, in.AutoBudgetAmount, in.AutoBudgetPeriod, b.Amount)
+	if err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	b.AutoBudgetType, b.AutoBudgetAmount, b.AutoBudgetPeriod = autoType, autoAmount, autoPeriod
 	out, err := s.store.CreateBudget(r.Context(), b)
 	if err != nil {
 		writeErr(w, 400, err)
@@ -1180,6 +1280,9 @@ func (s *Server) listBudgets(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, err)
 		return
+	}
+	for i := range budgets {
+		budgets[i] = s.rolloverBudget(r.Context(), budgets[i])
 	}
 	txs, err := s.store.ListTransactions(r.Context())
 	if err != nil {
@@ -1218,6 +1321,7 @@ func (s *Server) getBudget(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
+	b = s.rolloverBudget(r.Context(), b)
 	txs, err := s.store.ListTransactions(r.Context())
 	if err != nil {
 		writeErr(w, 500, err)
@@ -1274,6 +1378,9 @@ func (s *Server) budgetReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
+	for i := range budgets {
+		budgets[i] = s.rolloverBudget(r.Context(), budgets[i])
+	}
 	txs, err := s.store.ListTransactions(r.Context())
 	if err != nil {
 		writeErr(w, 500, err)
@@ -1300,6 +1407,92 @@ func (s *Server) budgetReport(w http.ResponseWriter, r *http.Request) {
 		"date_from": r.URL.Query().Get("date_from"),
 		"date_to":   r.URL.Query().Get("date_to"),
 	})
+}
+
+func (s *Server) availableBudgets(w http.ResponseWriter, r *http.Request) {
+	budgets, err := s.store.ListBudgets(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	for i := range budgets {
+		budgets[i] = s.rolloverBudget(r.Context(), budgets[i])
+	}
+	txs, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	from, to, hasFrom, hasTo, err := parseReportRange(r.URL.Query())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if !hasFrom && !hasTo {
+		now := time.Now().UTC()
+		from, to = monthStart(now), monthEnd(now)
+		hasFrom, hasTo = true, true
+	}
+	currency := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("currency")))
+	if currency == "" {
+		for _, b := range budgets {
+			if b.Active {
+				currency = b.Currency
+				break
+			}
+		}
+		if currency == "" {
+			currency = "CNY"
+		}
+	}
+	available, spent := decimal.Zero, decimal.Zero
+	details := make([]budgetUsage, 0)
+	for _, b := range budgets {
+		if !b.Active || b.Currency != currency {
+			continue
+		}
+		if hasFrom && b.EndDate.Before(from) {
+			continue
+		}
+		if hasTo && b.StartDate.After(to) {
+			continue
+		}
+		start, end := b.StartDate, b.EndDate
+		if hasFrom && from.After(start) {
+			start = from
+		}
+		if hasTo && to.Before(end) {
+			end = to
+		}
+		usage := computeBudgetUsage(b, txs, start, end)
+		details = append(details, usage)
+		limit, _ := decimal.NewFromString(b.Amount)
+		available = available.Add(limit)
+		spent = spent.Add(decimal.RequireFromString(usage.Spent))
+	}
+	remaining := available.Sub(spent)
+	percent := 0.0
+	if available.IsPositive() {
+		f, _ := spent.Div(available).Float64()
+		percent = math.Round(f*1000) / 10
+	}
+	out := map[string]any{
+		"currency":     currency,
+		"available":    available.StringFixed(2),
+		"spent":        spent.StringFixed(2),
+		"remaining":    remaining.StringFixed(2),
+		"percent":      percent,
+		"over_budget":  spent.GreaterThan(available),
+		"budget_count": len(details),
+		"budgets":      details,
+	}
+	if hasFrom {
+		out["date_from"] = from.Format(time.RFC3339)
+	}
+	if hasTo {
+		out["date_to"] = to.Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 type transactionSplitRequest struct {
@@ -1528,6 +1721,7 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 				if err != nil {
 					continue
 				}
+				budget = s.rolloverBudget(ctx, budget)
 				usage := computeBudgetUsage(budget, txs, budget.StartDate, budget.EndDate)
 				if !usage.OverBudget {
 					continue

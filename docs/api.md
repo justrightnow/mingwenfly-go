@@ -9,7 +9,8 @@ Base path: `/api/v1`
 - `DELETE /accounts/{id}` — delete account
 - `POST /categories`, `GET /categories`, `GET /categories/{id}`, `PUT /categories/{id}`, `DELETE /categories/{id}`
 - `POST /tags`, `GET /tags`, `GET /tags/{id}`, `PUT /tags/{id}`, `DELETE /tags/{id}`
-- `POST /budgets`, `GET /budgets`, `GET /budgets/{id}`, `PUT /budgets/{id}`, `DELETE /budgets/{id}` (list/detail include `spent`, `remaining`, `percent`, `over_budget`)
+- `POST /budgets`, `GET /budgets`, `GET /budgets/{id}`, `PUT /budgets/{id}`, `DELETE /budgets/{id}` (list/detail include `spent`, `remaining`, `percent`, `over_budget`; budgets accept `auto_budget_type=reset`, `auto_budget_amount`, `auto_budget_period=daily|weekly|monthly|quarterly|yearly`, and expired auto-budgets roll forward automatically when read)
+- `GET /available-budgets` — total available budget, spent, remaining and percent for active budgets (optional `currency`, `date_from`, `date_to`; defaults to the current month)
 - `POST /transactions`, `GET /transactions` (filters: `account_id`, `type`, `category_id`, `tag_id`, `date_from`, `date_to`, `limit`)
 - Transaction splits: pass `splits` (at least 2 entries) with `source_id`, `target_id`, `amount`, `currency`, `description`, `category_id`, `budget_id`, `notes`, `tag_ids`; each split creates a balanced journal pair in the same `group_id`
 - Transaction types: `withdrawal`, `deposit`, `transfer`, `opening_balance`, `reconciliation`. Amounts must be positive and source/target accounts must differ.

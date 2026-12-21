@@ -25,7 +25,7 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 - ✅ Budget limits per period, active flag and notes
 - ✅ Budget spent / remaining / percentage report (`GET /reports/budgets`)
 - ✅ Category and tag detail endpoints
-- ⬜ Auto-budget and available budget
+- ✅ Auto-budget reset periods and available budget endpoint (`GET /available-budgets`)
 
 ## 3. Double-entry consistency checks
 

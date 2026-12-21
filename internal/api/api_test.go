@@ -2012,3 +2012,78 @@ func TestTransactionSplits(t *testing.T) {
 		t.Fatalf("single split should be rejected: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestAutoBudgetAndAvailableBudget(t *testing.T) {
+	s, st := newTestServer(t)
+	wallet := createTestAccount(t, st, "wallet")
+	expense := createTestAccount(t, st, "expense")
+
+	now := time.Now().UTC()
+	lastMonth := time.Date(now.Year(), now.Month()-1, 1, 0, 0, 0, 0, time.UTC)
+	lastMonthEnd := lastMonth.AddDate(0, 1, 0).Add(-time.Second)
+	body := `{"name":"Auto Food","amount":"500.00","currency":"CNY","start_date":"` +
+		lastMonth.Format(time.RFC3339) + `","end_date":"` + lastMonthEnd.Format(time.RFC3339) +
+		`","auto_budget_type":"reset","auto_budget_amount":"600.00","auto_budget_period":"monthly"}`
+	w := request(t, s.Router(), http.MethodPost, "/api/v1/budgets", body)
+	if w.Code != 201 {
+		t.Fatalf("create auto budget: %d %s", w.Code, w.Body.String())
+	}
+	var budget domain.BudgetLimit
+	if err := json.Unmarshal(w.Body.Bytes(), &budget); err != nil {
+		t.Fatal(err)
+	}
+	if budget.AutoBudgetType != "reset" || budget.AutoBudgetAmount != "600.00" || budget.AutoBudgetPeriod != "monthly" {
+		t.Fatalf("unexpected auto budget fields: %+v", budget)
+	}
+
+	// Listing budgets rolls the expired period forward to the current month.
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/budgets", "")
+	if w.Code != 200 {
+		t.Fatalf("list budgets: %d %s", w.Code, w.Body.String())
+	}
+	var usages []budgetUsage
+	if err := json.Unmarshal(w.Body.Bytes(), &usages); err != nil {
+		t.Fatal(err)
+	}
+	if len(usages) != 1 {
+		t.Fatalf("expected 1 budget, got %d", len(usages))
+	}
+	rolled := usages[0]
+	monthStartNow := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if rolled.StartDate.UTC().Format("2006-01-02") != monthStartNow.Format("2006-01-02") {
+		t.Fatalf("budget not rolled to current month: %s", rolled.StartDate)
+	}
+	if rolled.Amount != "600.00" {
+		t.Fatalf("auto budget amount not reset: %s", rolled.Amount)
+	}
+
+	txBody := `{"type":"withdrawal","source_id":"` + wallet.ID + `","target_id":"` + expense.ID +
+		`","amount":"150.00","currency":"CNY","date":"` + now.Format(time.RFC3339) + `","description":"lunch","budget_id":"` + budget.ID + `"}`
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", txBody); w.Code != 201 {
+		t.Fatalf("create budget tx: %d %s", w.Code, w.Body.String())
+	}
+
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/available-budgets?currency=CNY", "")
+	if w.Code != 200 {
+		t.Fatalf("available budgets: %d %s", w.Code, w.Body.String())
+	}
+	var avail struct {
+		Currency    string  `json:"currency"`
+		Available   string  `json:"available"`
+		Spent       string  `json:"spent"`
+		Remaining   string  `json:"remaining"`
+		Percent     float64 `json:"percent"`
+		BudgetCount int     `json:"budget_count"`
+		OverBudget  bool    `json:"over_budget"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &avail); err != nil {
+		t.Fatal(err)
+	}
+	if avail.Currency != "CNY" || avail.Available != "600.00" || avail.Spent != "150.00" || avail.Remaining != "450.00" || avail.Percent != 25 || avail.BudgetCount != 1 || avail.OverBudget {
+		t.Fatalf("unexpected available budget: %+v", avail)
+	}
+
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/budgets", `{"name":"bad","amount":"10.00","currency":"CNY","auto_budget_type":"reset","auto_budget_period":"hourly"}`); w.Code != 400 {
+		t.Fatalf("invalid auto budget period should fail: %d %s", w.Code, w.Body.String())
+	}
+}

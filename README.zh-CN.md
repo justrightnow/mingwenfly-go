@@ -95,7 +95,8 @@ curl http://localhost:8080/api/v1/accounts
 ### 2. 分类、标签与预算
 
 - 分类、标签、预算完整 CRUD。
-- 预算支持周期限额、启用状态与备注。
+- 预算支持周期限额、启用状态、备注，以及周期结束后自动重置的自动预算（auto-budget）。
+- `GET /api/v1/available-budgets` 汇总指定币种与周期内的可用预算、已用金额与剩余额度。
 - 预算使用情况包含已花费、剩余额度、使用百分比和超支标记。
 - 报表接口 `GET /api/v1/reports/budgets` 汇总预算使用情况。
 
