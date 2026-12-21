@@ -22,6 +22,12 @@ Base path: `/api/v1`
 - `POST /rule-groups`, `GET /rule-groups`, `PUT /rule-groups/{id}`, `DELETE /rule-groups/{id}`
 - `POST /recurrences`, `GET /recurrences`, `GET /recurrences/{id}`, `PUT /recurrences/{id}`, `DELETE /recurrences/{id}`, `POST /recurrences/{id}/run`
 - `POST /recurrences/run-due` — execute all due recurrences up to `as_of` (query or JSON body, defaults to now); catches up missed occurrences
+- `POST /webhooks`, `GET /webhooks`, `GET /webhooks/{id}`, `PUT /webhooks/{id}`, `DELETE /webhooks/{id}` — manage webhooks (`events` empty = all events, supports `transaction.*` wildcards)
+- `GET /webhook-events` — list supported webhook event names
+- `POST /webhooks/{id}/test` — send a `webhook.test` delivery
+- `GET /webhooks/{id}/deliveries` — delivery log (`limit`, default 100)
+- `GET /notifications` — in-app notifications (`unread=true`, `limit`)
+- `POST /notifications/{id}/read`, `POST /notifications/read-all`, `DELETE /notifications/{id}`
 - `POST /piggy-banks`, `GET /piggy-banks`, `POST /piggy-banks/{id}/deposit`, `POST /piggy-banks/{id}/withdraw`
 - `GET /audit-log`
 - `POST /exchange-rates`, `GET /exchange-rates`, `GET /exchange-rates/convert?amount=...&source=...&target=...&date=...`
@@ -49,9 +55,14 @@ long-lived token. `/healthz` remains public.
 
 After enabling TOTP, `POST /auth/login` must include `{"code":"123456"}`.
 
-Webhook events use JSON with `event`, `payload`, and `sent_at`. Transaction
-creation emits `transaction.created`; recurrence execution emits
-`recurrence.executed`.
+Webhook events use JSON with `event`, `payload`, and `sent_at`. Supported
+events are `transaction.created`, `recurrence.executed`, `budget.over_budget`
+and `webhook.test`. Webhooks configured through the API are stored in the
+database, delivered with an optional `X-Webhook-Secret` header, and every
+attempt is recorded in the delivery log. The legacy `WEBHOOK_URL` environment
+webhook continues to receive all events. Recurrence execution and budget
+overruns also create in-app notifications; failed webhook deliveries create an
+error notification.
 
 A generated OpenAPI 3 document is available at `/openapi.json`.
 

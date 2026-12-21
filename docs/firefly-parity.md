@@ -74,10 +74,10 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 
 ## 9. Webhooks and notifications
 
-- 🟡 Single configurable webhook
-- ⬜ Multiple webhooks with event subscriptions
-- ⬜ Delivery log and retry / test endpoint
-- ⬜ In-app notifications
+- ✅ Multiple webhooks with event subscriptions and wildcards
+- ✅ Delivery log (`GET /webhooks/{id}/deliveries`) and test endpoint
+- ✅ In-app notifications (`GET /notifications`, read/read-all/delete) with recurrence and budget alerts
+- 🟡 Legacy env webhook retained; no automatic retry/redelivery endpoint
 
 ## 10. Multi-user and permissions
 

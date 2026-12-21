@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1111,5 +1112,221 @@ func TestCSVImportMappingNamesDuplicatesAndExportFilters(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "lunch") || strings.Contains(w.Body.String(), "dinner") {
 		t.Fatalf("unexpected export body: %s", w.Body.String())
+	}
+}
+
+func TestWebhooksDeliveriesNotificationsAndBudgetAlert(t *testing.T) {
+	s, st := newTestServer(t)
+	var mu sync.Mutex
+	var received []string
+	var secrets []string
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Event string `json:"event"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		received = append(received, body.Event)
+		secrets = append(secrets, r.Header.Get("X-Webhook-Secret"))
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer receiver.Close()
+	countEvent := func(event string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, e := range received {
+			if e == event {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Webhook subscribed to all events.
+	w := request(t, s.Router(), http.MethodPost, "/api/v1/webhooks", `{"name":"all","url":"`+receiver.URL+`","secret":"topsecret"}`)
+	if w.Code != 201 {
+		t.Fatalf("create webhook: %d %s", w.Code, w.Body.String())
+	}
+	var hookAll domain.Webhook
+	if err := json.Unmarshal(w.Body.Bytes(), &hookAll); err != nil {
+		t.Fatal(err)
+	}
+	if !hookAll.Active || len(hookAll.Events) != 0 || hookAll.Secret != "topsecret" {
+		t.Fatalf("unexpected webhook: %+v", hookAll)
+	}
+
+	// Filtered webhook for recurrence events only.
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/webhooks", `{"name":"rec","url":"`+receiver.URL+`","events":["recurrence.executed"]}`)
+	if w.Code != 201 {
+		t.Fatalf("create filtered webhook: %d %s", w.Code, w.Body.String())
+	}
+	var hookRec domain.Webhook
+	if err := json.Unmarshal(w.Body.Bytes(), &hookRec); err != nil {
+		t.Fatal(err)
+	}
+
+	// Validation.
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/webhooks", `{"name":"bad","url":"ftp://example.com"}`); w.Code != 400 {
+		t.Fatalf("bad url should fail: %d %s", w.Code, w.Body.String())
+	}
+
+	src := createTestAccount(t, st, "wallet")
+	target := createTestAccount(t, st, "shop")
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", `{"type":"withdrawal","source_id":"`+src.ID+`","target_id":"`+target.ID+`","amount":"5.00","currency":"CNY","description":"tea"}`); w.Code != 201 {
+		t.Fatalf("create tx: %d %s", w.Code, w.Body.String())
+	}
+	if countEvent("transaction.created") != 1 {
+		t.Fatalf("expected one transaction.created delivery, got %v", received)
+	}
+	mu.Lock()
+	if len(secrets) == 0 || secrets[0] != "topsecret" {
+		t.Fatalf("webhook secret header missing: %v", secrets)
+	}
+	mu.Unlock()
+
+	// Test endpoint delivers webhook.test regardless of event filters.
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/webhooks/"+hookAll.ID+"/test", "")
+	if w.Code != 200 {
+		t.Fatalf("test webhook: %d %s", w.Code, w.Body.String())
+	}
+	var testDelivery domain.WebhookDelivery
+	if err := json.Unmarshal(w.Body.Bytes(), &testDelivery); err != nil {
+		t.Fatal(err)
+	}
+	if !testDelivery.Success || testDelivery.StatusCode != 200 || testDelivery.Event != "webhook.test" {
+		t.Fatalf("unexpected test delivery: %+v", testDelivery)
+	}
+	if countEvent("webhook.test") != 1 {
+		t.Fatalf("test event not delivered: %v", received)
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/webhooks/"+hookAll.ID+"/deliveries", "")
+	if w.Code != 200 {
+		t.Fatalf("deliveries: %d %s", w.Code, w.Body.String())
+	}
+	var deliveries []domain.WebhookDelivery
+	if err := json.Unmarshal(w.Body.Bytes(), &deliveries); err != nil {
+		t.Fatal(err)
+	}
+	if len(deliveries) != 2 {
+		t.Fatalf("deliveries = %d, want 2", len(deliveries))
+	}
+	// Filtered hook should not have received transaction.created.
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/webhooks/"+hookRec.ID+"/deliveries", "")
+	var recDeliveries []domain.WebhookDelivery
+	if err := json.Unmarshal(w.Body.Bytes(), &recDeliveries); err != nil {
+		t.Fatal(err)
+	}
+	if len(recDeliveries) != 0 {
+		t.Fatalf("filtered hook deliveries = %d, want 0", len(recDeliveries))
+	}
+
+	// Budget over-budget creates a notification and emits budget.over_budget.
+	budgetBody := `{"name":"snacks","amount":"10.00","currency":"CNY","start_date":"2026-01-01T00:00:00Z","end_date":"2026-01-31T23:59:59Z"}`
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/budgets", budgetBody)
+	if w.Code != 201 {
+		t.Fatalf("create budget: %d %s", w.Code, w.Body.String())
+	}
+	var budget domain.BudgetLimit
+	if err := json.Unmarshal(w.Body.Bytes(), &budget); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", `{"type":"withdrawal","source_id":"`+src.ID+`","target_id":"`+target.ID+`","amount":"15.00","currency":"CNY","date":"2026-01-15T00:00:00Z","budget_id":"`+budget.ID+`"}`); w.Code != 201 {
+		t.Fatalf("create budgeted tx: %d %s", w.Code, w.Body.String())
+	}
+	if countEvent("budget.over_budget") != 1 {
+		t.Fatalf("budget.over_budget not delivered: %v", received)
+	}
+
+	// Recurrence execution emits recurrence.executed and creates notification.
+	recBody := `{"name":"rent","type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"100.00","currency":"CNY","start_date":"2026-02-01","repeat_type":"monthly","remaining_repetitions":1}`
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/recurrences", recBody)
+	if w.Code != 201 {
+		t.Fatalf("create recurrence: %d %s", w.Code, w.Body.String())
+	}
+	var rec domain.Recurrence
+	if err := json.Unmarshal(w.Body.Bytes(), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/recurrences/"+rec.ID+"/run", ""); w.Code != 200 {
+		t.Fatalf("run recurrence: %d %s", w.Code, w.Body.String())
+	}
+	// Delivered to both the catch-all hook and the recurrence-only hook.
+	if countEvent("recurrence.executed") != 2 {
+		t.Fatalf("recurrence.executed deliveries: %v", received)
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/webhooks/"+hookRec.ID+"/deliveries", "")
+	if err := json.Unmarshal(w.Body.Bytes(), &recDeliveries); err != nil {
+		t.Fatal(err)
+	}
+	if len(recDeliveries) != 1 || recDeliveries[0].Event != "recurrence.executed" {
+		t.Fatalf("filtered hook deliveries: %+v", recDeliveries)
+	}
+
+	// Notifications include recurrence and budget alerts.
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/notifications?unread=true", "")
+	if w.Code != 200 {
+		t.Fatalf("list notifications: %d %s", w.Code, w.Body.String())
+	}
+	var notifications []domain.Notification
+	if err := json.Unmarshal(w.Body.Bytes(), &notifications); err != nil {
+		t.Fatal(err)
+	}
+	titles := map[string]bool{}
+	for _, n := range notifications {
+		titles[n.Title] = true
+	}
+	if !titles["Recurrence executed: rent"] || !titles["Budget exceeded: snacks"] {
+		t.Fatalf("missing notifications: %v", titles)
+	}
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/notifications/read-all", ""); w.Code != 204 {
+		t.Fatalf("read all: %d", w.Code)
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/notifications?unread=true", "")
+	if err := json.Unmarshal(w.Body.Bytes(), &notifications); err != nil {
+		t.Fatal(err)
+	}
+	if len(notifications) != 0 {
+		t.Fatalf("unread notifications after read-all: %d", len(notifications))
+	}
+
+	// Failed deliveries are recorded and produce an error notification.
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("boom"))
+	}))
+	defer failing.Close()
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/webhooks", `{"name":"failing","url":"`+failing.URL+`","events":["transaction.created"]}`)
+	if w.Code != 201 {
+		t.Fatalf("create failing webhook: %d %s", w.Code, w.Body.String())
+	}
+	var hookFail domain.Webhook
+	if err := json.Unmarshal(w.Body.Bytes(), &hookFail); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", `{"type":"withdrawal","source_id":"`+src.ID+`","target_id":"`+target.ID+`","amount":"1.00","currency":"CNY"}`); w.Code != 201 {
+		t.Fatalf("create tx for failing webhook: %d %s", w.Code, w.Body.String())
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/webhooks/"+hookFail.ID+"/deliveries", "")
+	var failDeliveries []domain.WebhookDelivery
+	if err := json.Unmarshal(w.Body.Bytes(), &failDeliveries); err != nil {
+		t.Fatal(err)
+	}
+	if len(failDeliveries) != 1 || failDeliveries[0].Success || failDeliveries[0].StatusCode != 500 || failDeliveries[0].Error == "" {
+		t.Fatalf("unexpected failing deliveries: %+v", failDeliveries)
+	}
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/notifications?unread=true", "")
+	if !strings.Contains(w.Body.String(), "Webhook delivery failed") {
+		t.Fatalf("expected webhook failure notification: %s", w.Body.String())
+	}
+
+	// Delete webhook removes deliveries.
+	if w := request(t, s.Router(), http.MethodDelete, "/api/v1/webhooks/"+hookAll.ID, ""); w.Code != 204 {
+		t.Fatalf("delete webhook: %d", w.Code)
+	}
+	if w := request(t, s.Router(), http.MethodGet, "/api/v1/webhooks/"+hookAll.ID, ""); w.Code != 404 {
+		t.Fatalf("deleted webhook should be 404: %d", w.Code)
 	}
 }

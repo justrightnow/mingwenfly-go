@@ -151,6 +151,18 @@ func (s *Server) Router() http.Handler {
 		r.Put("/recurrences/{id}", s.updateRecurrence)
 		r.Delete("/recurrences/{id}", s.deleteRecurrence)
 		r.Post("/recurrences/{id}/run", s.runRecurrence)
+		r.Get("/webhooks", s.listWebhooks)
+		r.Post("/webhooks", s.createWebhook)
+		r.Get("/webhook-events", s.listWebhookEvents)
+		r.Get("/webhooks/{id}", s.getWebhook)
+		r.Put("/webhooks/{id}", s.updateWebhook)
+		r.Delete("/webhooks/{id}", s.deleteWebhook)
+		r.Post("/webhooks/{id}/test", s.testWebhook)
+		r.Get("/webhooks/{id}/deliveries", s.listWebhookDeliveries)
+		r.Get("/notifications", s.listNotifications)
+		r.Post("/notifications/read-all", s.readAllNotifications)
+		r.Post("/notifications/{id}/read", s.readNotification)
+		r.Delete("/notifications/{id}", s.deleteNotification)
 		r.Get("/reports/summary", s.summary)
 		r.Get("/reports/categories", s.categoryReport)
 		r.Get("/reports/monthly", s.monthlyReport)
@@ -1318,6 +1330,33 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 	if err := s.store.UpdateBalance(ctx, in.TargetID, targetDelta); err != nil {
 		return transactionResult{}, http.StatusInternalServerError, err
 	}
+	s.dispatchEvent(ctx, "transaction.created", map[string]any{
+		"group_id":    groupID,
+		"type":        string(left.Type),
+		"source_id":   left.SourceID,
+		"target_id":   left.TargetID,
+		"amount":      left.Amount.String(),
+		"currency":    left.Amount.Currency,
+		"description": left.Description,
+		"date":        left.Date.Format(time.RFC3339),
+		"category_id": left.CategoryID,
+		"budget_id":   left.BudgetID,
+	})
+	if left.Type == domain.TxWithdrawal && left.BudgetID != "" {
+		if budget, err := s.store.GetBudget(ctx, left.BudgetID); err == nil {
+			if txs, err := s.store.ListTransactions(ctx); err == nil {
+				usage := computeBudgetUsage(budget, txs, budget.StartDate, budget.EndDate)
+				if usage.OverBudget {
+					message := fmt.Sprintf("Budget %q spent %s of %s (%.1f%%)", budget.Name, usage.Spent, budget.Amount, usage.Percent)
+					s.createNotification(ctx, "Budget exceeded: "+budget.Name, message, "warning")
+					s.dispatchEvent(ctx, "budget.over_budget", map[string]any{
+						"budget_id": budget.ID, "name": budget.Name, "amount": budget.Amount,
+						"spent": usage.Spent, "remaining": usage.Remaining, "percent": usage.Percent,
+					})
+				}
+			}
+		}
+	}
 	return transactionResult{Transactions: []domain.Transaction{left, right}, GroupID: groupID}, http.StatusCreated, nil
 }
 
@@ -1332,12 +1371,6 @@ func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, status, err)
 		return
 	}
-	_ = s.webhook.Send(r.Context(), "transaction.created", map[string]any{
-		"group_id":  result.GroupID,
-		"source_id": in.SourceID,
-		"target_id": in.TargetID,
-		"amount":    in.Amount,
-	})
 	actor := s.actor(r)
 	_ = s.store.CreateAuditEntry(r.Context(), actor, "transaction.created", "transaction_group", result.GroupID, in.Description)
 	writeJSON(w, status, result.Transactions)
@@ -2576,14 +2609,17 @@ func (s *Server) executeRecurrence(ctx context.Context, r *http.Request, rec dom
 	if _, err := s.store.UpdateRecurrence(ctx, rec); err != nil {
 		return recurrenceRunResult{}, rec, err
 	}
-	_ = s.webhook.Send(ctx, "recurrence.executed", map[string]any{
+	s.dispatchEvent(ctx, "recurrence.executed", map[string]any{
 		"recurrence_id":         rec.ID,
+		"name":                  rec.Name,
 		"group_id":              result.GroupID,
 		"date":                  runDate.Format(time.RFC3339),
 		"next_date":             next.Format(time.RFC3339),
 		"remaining_repetitions": remaining,
 		"active":                active,
 	})
+	s.createNotification(ctx, "Recurrence executed: "+rec.Name,
+		fmt.Sprintf("Created transaction of %s %s; next date %s", rec.Amount, rec.Currency, next.Format("2006-01-02")), "info")
 	_ = s.store.CreateAuditEntry(ctx, s.actor(r), "recurrence.executed", "recurrence", rec.ID, next.Format(time.RFC3339))
 	out := recurrenceRunResult{
 		RecurrenceID: rec.ID, Name: rec.Name, Date: runDate, GroupID: result.GroupID,

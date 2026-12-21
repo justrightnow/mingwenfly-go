@@ -219,3 +219,40 @@ type RuleGroup struct {
 	Description string `json:"description,omitempty"`
 	Active      bool   `json:"active"`
 }
+
+// Webhook is a configured outbound event subscription.
+type Webhook struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	URL       string    `json:"url"`
+	Secret    string    `json:"secret,omitempty"`
+	Events    []string  `json:"events"`
+	Active    bool      `json:"active"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
+}
+
+// WebhookDelivery records one webhook delivery attempt.
+type WebhookDelivery struct {
+	ID           string    `json:"id"`
+	WebhookID    string    `json:"webhook_id"`
+	Event        string    `json:"event"`
+	URL          string    `json:"url"`
+	Payload      string    `json:"payload"`
+	StatusCode   int       `json:"status_code"`
+	ResponseBody string    `json:"response_body,omitempty"`
+	Error        string    `json:"error,omitempty"`
+	Success      bool      `json:"success"`
+	DurationMS   int64     `json:"duration_ms"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// Notification is an in-app message for the user.
+type Notification struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Message   string    `json:"message"`
+	Type      string    `json:"type"`
+	Read      bool      `json:"read"`
+	CreatedAt time.Time `json:"created_at"`
+}

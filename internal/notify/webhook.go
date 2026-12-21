@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 )
@@ -16,18 +17,32 @@ type Webhook struct {
 	Client *http.Client
 }
 
+// DeliveryResult captures the outcome of a single HTTP delivery attempt.
+type DeliveryResult struct {
+	Body         string
+	StatusCode   int
+	ResponseBody string
+	DurationMS   int64
+}
+
 // Send posts a signed payload to the configured webhook URL.
 func (w *Webhook) Send(ctx context.Context, event string, payload any) error {
+	_, err := w.SendWithResult(ctx, event, payload)
+	return err
+}
+
+// SendWithResult posts a signed payload and returns delivery details.
+func (w *Webhook) SendWithResult(ctx context.Context, event string, payload any) (DeliveryResult, error) {
 	if w.URL == "" {
-		return nil
+		return DeliveryResult{}, nil
 	}
 	body, err := json.Marshal(map[string]any{"event": event, "payload": payload, "sent_at": time.Now().UTC()})
 	if err != nil {
-		return err
+		return DeliveryResult{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, w.URL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return DeliveryResult{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if w.Secret != "" {
@@ -35,15 +50,20 @@ func (w *Webhook) Send(ctx context.Context, event string, payload any) error {
 	}
 	client := w.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Timeout: 10 * time.Second}
 	}
+	start := time.Now()
 	resp, err := client.Do(req)
+	result := DeliveryResult{Body: string(body), DurationMS: time.Since(start).Milliseconds()}
 	if err != nil {
-		return err
+		return result, err
 	}
 	defer resp.Body.Close()
+	result.StatusCode = resp.StatusCode
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	result.ResponseBody = string(raw)
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("webhook returned %s", resp.Status)
+		return result, fmt.Errorf("webhook returned %s", resp.Status)
 	}
-	return nil
+	return result, nil
 }

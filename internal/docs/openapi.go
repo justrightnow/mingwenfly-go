@@ -80,6 +80,36 @@ func Handler() http.Handler {
 			"/api/v1/recurrences/{id}/run": map[string]any{
 				"post": operation("RunRecurrence", "Execute the next occurrence of a recurrence", "object"),
 			},
+			"/api/v1/webhooks": map[string]any{
+				"get":  operation("ListWebhooks", "List webhooks", "array"),
+				"post": operation("CreateWebhook", "Create a webhook subscription", "object"),
+			},
+			"/api/v1/webhook-events": map[string]any{
+				"get": operation("ListWebhookEvents", "List supported webhook event names", "array"),
+			},
+			"/api/v1/webhooks/{id}": map[string]any{
+				"get":    operation("GetWebhook", "Get a webhook", "object"),
+				"put":    operation("UpdateWebhook", "Update a webhook", "object"),
+				"delete": operation("DeleteWebhook", "Delete a webhook and its deliveries", "none"),
+			},
+			"/api/v1/webhooks/{id}/test": map[string]any{
+				"post": operation("TestWebhook", "Send a test delivery to a webhook", "object"),
+			},
+			"/api/v1/webhooks/{id}/deliveries": map[string]any{
+				"get": operation("ListWebhookDeliveries", "List delivery attempts for a webhook", "array"),
+			},
+			"/api/v1/notifications": map[string]any{
+				"get": operation("ListNotifications", "List in-app notifications (unread=true, limit)", "array"),
+			},
+			"/api/v1/notifications/{id}": map[string]any{
+				"delete": operation("DeleteNotification", "Delete a notification", "none"),
+			},
+			"/api/v1/notifications/{id}/read": map[string]any{
+				"post": operation("ReadNotification", "Mark a notification as read", "none"),
+			},
+			"/api/v1/notifications/read-all": map[string]any{
+				"post": operation("ReadAllNotifications", "Mark all notifications as read", "none"),
+			},
 			"/api/v1/reports/summary": map[string]any{
 				"get": operation("Summary", "Get totals and net worth (optional date_from, date_to, currency)", "object"),
 			},
