@@ -64,6 +64,7 @@ curl http://localhost:8080/api/v1/accounts
 | `BOOTSTRAP_PASSWORD` | empty | Bootstrap administrator password |
 | `WEBHOOK_URL` | empty | Optional webhook endpoint for transaction and recurrence events |
 | `WEBHOOK_SECRET` | empty | Value sent in `X-Webhook-Secret` header |
+| `UPLOAD_DIR` | `data/uploads` | Attachment storage directory |
 
 ## Roadmap
 

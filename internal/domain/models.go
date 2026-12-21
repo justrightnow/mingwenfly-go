@@ -165,3 +165,14 @@ type ExchangeRate struct {
 	Provider  string    `json:"provider,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+// Attachment is a file stored against a finance object.
+type Attachment struct {
+	ID          string    `json:"id"`
+	ObjectType  string    `json:"object_type"`
+	ObjectID    string    `json:"object_id"`
+	Filename    string    `json:"filename"`
+	ContentType string    `json:"content_type"`
+	Size        int64     `json:"size"`
+	CreatedAt   time.Time `json:"created_at"`
+}

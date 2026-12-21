@@ -32,7 +32,8 @@ func main() {
 
 	apiServer := api.New(st).
 		WithWebhook(&notify.Webhook{URL: cfg.WebhookURL, Secret: cfg.WebhookSecret}).
-		WithBootstrapAuth(cfg.BootstrapEmail, cfg.BootstrapPassword)
+		WithBootstrapAuth(cfg.BootstrapEmail, cfg.BootstrapPassword).
+		WithUploadDir(cfg.UploadDir)
 	st.RequireAuth(cfg.BootstrapEmail != "" && cfg.BootstrapPassword != "")
 
 	root := http.NewServeMux()

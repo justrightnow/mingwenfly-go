@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -33,10 +35,11 @@ type Server struct {
 	authStore         auth.Store
 	bootstrapEmail    string
 	bootstrapPassword string
+	uploadDir         string
 }
 
 func New(s *store.Store) *Server {
-	return &Server{store: s, webhook: &notify.Webhook{}, authStore: s}
+	return &Server{store: s, webhook: &notify.Webhook{}, authStore: s, uploadDir: "data/uploads"}
 }
 
 func (s *Server) WithWebhook(w *notify.Webhook) *Server {
@@ -51,6 +54,13 @@ func (s *Server) WithWebhook(w *notify.Webhook) *Server {
 func (s *Server) WithBootstrapAuth(email, password string) *Server {
 	s.bootstrapEmail = email
 	s.bootstrapPassword = password
+	return s
+}
+
+func (s *Server) WithUploadDir(dir string) *Server {
+	if dir != "" {
+		s.uploadDir = dir
+	}
 	return s
 }
 
@@ -73,6 +83,10 @@ func (s *Server) Router() http.Handler {
 		r.Post("/exchange-rates", s.createExchangeRate)
 		r.Get("/exchange-rates", s.listExchangeRates)
 		r.Get("/exchange-rates/convert", s.convertCurrency)
+		r.Post("/attachments", s.uploadAttachment)
+		r.Get("/attachments", s.listAttachments)
+		r.Get("/attachments/{id}/download", s.downloadAttachment)
+		r.Delete("/attachments/{id}", s.deleteAttachment)
 		r.Post("/auth/register", s.register)
 		r.Post("/auth/login", s.login)
 		r.Post("/auth/tokens", s.createAPIToken)
@@ -273,6 +287,98 @@ func (s *Server) convertCurrency(w http.ResponseWriter, r *http.Request) {
 		"amount": amount.String(), "source": source, "target": target,
 		"rate": rate.Rate, "date": date.Format("2006-01-02"), "converted": result.StringFixed(2),
 	})
+}
+
+func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
+	objectType := r.URL.Query().Get("object_type")
+	objectID := r.URL.Query().Get("object_id")
+	if objectType == "" || objectID == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("object_type and object_id are required"))
+		return
+	}
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("file is required"))
+		return
+	}
+	defer file.Close()
+	if err := os.MkdirAll(s.uploadDir, 0o755); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	id := uuid.NewString()
+	storagePath := filepath.Join(s.uploadDir, id)
+	out, err := os.Create(storagePath)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	size, err := io.Copy(out, file)
+	closeErr := out.Close()
+	if err != nil || closeErr != nil {
+		writeErr(w, http.StatusInternalServerError, errors.New("failed to store attachment"))
+		return
+	}
+	contentType := header.Header.Get("Content-Type")
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	a, err := s.store.CreateAttachment(r.Context(), domain.Attachment{
+		ID: id, ObjectType: objectType, ObjectID: objectID, Filename: filepath.Base(header.Filename),
+		ContentType: contentType, Size: size,
+	}, storagePath)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, a)
+}
+
+func (s *Server) listAttachments(w http.ResponseWriter, r *http.Request) {
+	objectType, objectID := r.URL.Query().Get("object_type"), r.URL.Query().Get("object_id")
+	if objectType == "" || objectID == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("object_type and object_id are required"))
+		return
+	}
+	out, err := s.store.ListAttachments(r.Context(), objectType, objectID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) downloadAttachment(w http.ResponseWriter, r *http.Request) {
+	a, path, err := s.store.GetAttachment(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	defer file.Close()
+	w.Header().Set("Content-Type", a.ContentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", a.Filename))
+	w.Header().Set("Content-Length", strconv.FormatInt(a.Size, 10))
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, file)
+}
+
+func (s *Server) deleteAttachment(w http.ResponseWriter, r *http.Request) {
+	path, err := s.store.DeleteAttachment(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	_ = os.Remove(path)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) types(w http.ResponseWriter, r *http.Request) {

@@ -20,6 +20,9 @@ Base path: `/api/v1`
 - `POST /piggy-banks`, `GET /piggy-banks`, `POST /piggy-banks/{id}/deposit`, `POST /piggy-banks/{id}/withdraw`
 - `GET /audit-log`
 - `POST /exchange-rates`, `GET /exchange-rates`, `GET /exchange-rates/convert?amount=...&source=...&target=...&date=...`
+- `POST /attachments?object_type=...&object_id=...` (multipart field `file`)
+- `GET /attachments?object_type=...&object_id=...`
+- `GET /attachments/{id}/download`, `DELETE /attachments/{id}`
 - `GET /reports/summary`
 - `GET /reports/categories` — income and expense totals by category
 - `GET /reports/monthly` — income and expense totals by month

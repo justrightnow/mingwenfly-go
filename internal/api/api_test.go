@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -427,5 +428,42 @@ func TestExchangeRateAndSummaryConversion(t *testing.T) {
 	summary := request(t, s.Router(), http.MethodGet, "/api/v1/reports/summary?currency=USD", "")
 	if summary.Code != 200 || !strings.Contains(summary.Body.String(), `"expense":"1.40"`) {
 		t.Fatalf("converted summary: %d %s", summary.Code, summary.Body.String())
+	}
+}
+
+func TestAttachmentUploadListDownloadDelete(t *testing.T) {
+	s, _ := newTestServer(t)
+	s.WithUploadDir(t.TempDir())
+	h := s.Router()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	part, err := w.CreateFormFile("file", "receipt.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte("receipt"))
+	_ = w.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/attachments?object_type=transaction&object_id=tx-1", &buf)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	created := httptest.NewRecorder()
+	h.ServeHTTP(created, req)
+	if created.Code != 201 {
+		t.Fatalf("upload: %d %s", created.Code, created.Body.String())
+	}
+	var a domain.Attachment
+	if err := json.Unmarshal(created.Body.Bytes(), &a); err != nil {
+		t.Fatal(err)
+	}
+	listed := request(t, h, http.MethodGet, "/api/v1/attachments?object_type=transaction&object_id=tx-1", "")
+	if listed.Code != 200 || !strings.Contains(listed.Body.String(), "receipt.txt") {
+		t.Fatalf("list: %d %s", listed.Code, listed.Body.String())
+	}
+	downloaded := request(t, h, http.MethodGet, "/api/v1/attachments/"+a.ID+"/download", "")
+	if downloaded.Code != 200 || downloaded.Body.String() != "receipt" {
+		t.Fatalf("download: %d %s", downloaded.Code, downloaded.Body.String())
+	}
+	deleted := request(t, h, http.MethodDelete, "/api/v1/attachments/"+a.ID, "")
+	if deleted.Code != 204 {
+		t.Fatalf("delete: %d %s", deleted.Code, deleted.Body.String())
 	}
 }

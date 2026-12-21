@@ -15,6 +15,7 @@ type Config struct {
 	BootstrapPassword string
 	WebhookURL        string
 	WebhookSecret     string
+	UploadDir         string
 }
 
 // Load reads configuration from environment variables with sane defaults.
