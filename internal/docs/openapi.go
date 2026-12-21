@@ -66,7 +66,18 @@ func Handler() http.Handler {
 			},
 			"/api/v1/recurrences": map[string]any{
 				"get":  operation("ListRecurrences", "List recurring templates", "array"),
-				"post": operation("CreateRecurrence", "Create a recurring template", "object"),
+				"post": operation("CreateRecurrence", "Create a recurring template (repeat_type, repeat_every, repeat_until, remaining_repetitions)", "object"),
+			},
+			"/api/v1/recurrences/run-due": map[string]any{
+				"post": operation("RunDueRecurrences", "Execute all recurrences due on or before as_of", "object"),
+			},
+			"/api/v1/recurrences/{id}": map[string]any{
+				"get":    operation("GetRecurrence", "Get a recurring template", "object"),
+				"put":    operation("UpdateRecurrence", "Update a recurring template", "object"),
+				"delete": operation("DeleteRecurrence", "Delete a recurring template", "none"),
+			},
+			"/api/v1/recurrences/{id}/run": map[string]any{
+				"post": operation("RunRecurrence", "Execute the next occurrence of a recurrence", "object"),
 			},
 			"/api/v1/reports/summary": map[string]any{
 				"get": operation("Summary", "Get totals and net worth", "object"),

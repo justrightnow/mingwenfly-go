@@ -52,10 +52,10 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 
 ## 6. Recurring transactions
 
-- 🟡 Fixed-interval recurrences with manual run
-- ⬜ Daily/weekly/monthly/yearly repeat types
-- ⬜ Repeat-until date and remaining repetitions
-- ⬜ Run all due recurrences
+- ✅ Recurrences with manual run and `GET /recurrences/{id}`
+- ✅ Daily/weekly/monthly/yearly repeat types with `repeat_every` and calendar clamping
+- ✅ Repeat-until date and remaining repetitions
+- ✅ Run all due recurrences with catch-up (`POST /recurrences/run-due`)
 
 ## 7. Reports
 

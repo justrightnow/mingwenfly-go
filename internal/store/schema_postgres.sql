@@ -148,7 +148,11 @@ CREATE TABLE IF NOT EXISTS recurrences (
     start_date TEXT NOT NULL,
     interval_days INTEGER NOT NULL,
     next_date TEXT NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1
+    active INTEGER NOT NULL DEFAULT 1,
+    repeat_type TEXT NOT NULL DEFAULT 'n_days',
+    repeat_every INTEGER NOT NULL DEFAULT 1,
+    repeat_until TEXT,
+    remaining_repetitions INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS attachments (

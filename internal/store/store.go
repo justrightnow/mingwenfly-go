@@ -107,6 +107,10 @@ func (s *Store) migrate(ctx context.Context) error {
 		{"rules", "any_trigger", "INTEGER NOT NULL DEFAULT 0"},
 		{"rules", "triggers_json", "TEXT NOT NULL DEFAULT ''"},
 		{"rules", "actions_json", "TEXT NOT NULL DEFAULT ''"},
+		{"recurrences", "repeat_type", "TEXT NOT NULL DEFAULT 'n_days'"},
+		{"recurrences", "repeat_every", "INTEGER NOT NULL DEFAULT 1"},
+		{"recurrences", "repeat_until", "TEXT"},
+		{"recurrences", "remaining_repetitions", "INTEGER NOT NULL DEFAULT 0"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.column, c.ddl); err != nil {
@@ -784,32 +788,65 @@ func (s *Store) CreateRecurrence(ctx context.Context, r domain.Recurrence) (doma
 	if r.IntervalDays <= 0 {
 		r.IntervalDays = 30
 	}
-	err := s.exec(ctx, `INSERT INTO recurrences(id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	if r.RepeatType == "" {
+		r.RepeatType = "n_days"
+	}
+	if r.RepeatEvery <= 0 {
+		r.RepeatEvery = 1
+	}
+	err := s.exec(ctx, `INSERT INTO recurrences(id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active,repeat_type,repeat_every,repeat_until,remaining_repetitions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description,
-		nullString(r.CategoryID), r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active)
+		nullString(r.CategoryID), r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active,
+		r.RepeatType, r.RepeatEvery, nullTime(r.RepeatUntil), r.RemainingRepetitions)
 	return r, err
 }
 
+func nullTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t.Format(time.RFC3339)
+}
+
+func (s *Store) scanRecurrence(scan func(dest ...any) error) (domain.Recurrence, error) {
+	var r domain.Recurrence
+	var typ, start, next string
+	var category, until sql.NullString
+	var active int
+	if err := scan(&r.ID, &r.Name, &typ, &r.SourceID, &r.TargetID, &r.Amount, &r.Currency, &r.Description, &category,
+		&start, &r.IntervalDays, &next, &active, &r.RepeatType, &r.RepeatEvery, &until, &r.RemainingRepetitions); err != nil {
+		return domain.Recurrence{}, err
+	}
+	r.Type = domain.TransactionType(typ)
+	r.CategoryID = category.String
+	r.StartDate, _ = time.Parse(time.RFC3339, start)
+	r.NextDate, _ = time.Parse(time.RFC3339, next)
+	r.Active = active != 0
+	if until.Valid && until.String != "" {
+		r.RepeatUntil, _ = time.Parse(time.RFC3339, until.String)
+	}
+	return r, nil
+}
+
+const recurrenceColumns = `id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active,repeat_type,repeat_every,repeat_until,remaining_repetitions`
+
+func (s *Store) GetRecurrence(ctx context.Context, id string) (domain.Recurrence, error) {
+	row := s.queryRow(ctx, `SELECT `+recurrenceColumns+` FROM recurrences WHERE id=?`, id)
+	return s.scanRecurrence(row.Scan)
+}
+
 func (s *Store) ListRecurrences(ctx context.Context) ([]domain.Recurrence, error) {
-	rows, err := s.query(ctx, `SELECT id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active FROM recurrences ORDER BY next_date`)
+	rows, err := s.query(ctx, `SELECT `+recurrenceColumns+` FROM recurrences ORDER BY next_date`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []domain.Recurrence
 	for rows.Next() {
-		var r domain.Recurrence
-		var typ, start, next string
-		var category sql.NullString
-		var active int
-		if err := rows.Scan(&r.ID, &r.Name, &typ, &r.SourceID, &r.TargetID, &r.Amount, &r.Currency, &r.Description, &category, &start, &r.IntervalDays, &next, &active); err != nil {
+		r, err := s.scanRecurrence(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
-		r.Type = domain.TransactionType(typ)
-		r.CategoryID = category.String
-		r.StartDate, _ = time.Parse(time.RFC3339, start)
-		r.NextDate, _ = time.Parse(time.RFC3339, next)
-		r.Active = active != 0
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -932,9 +969,16 @@ func (s *Store) UpdateRecurrence(ctx context.Context, r domain.Recurrence) (doma
 	if r.IntervalDays <= 0 {
 		r.IntervalDays = 30
 	}
-	err := s.exec(ctx, `UPDATE recurrences SET name=?,type=?,source_id=?,target_id=?,amount=?,currency=?,description=?,category_id=?,start_date=?,interval_days=?,next_date=?,active=? WHERE id=?`,
+	if r.RepeatType == "" {
+		r.RepeatType = "n_days"
+	}
+	if r.RepeatEvery <= 0 {
+		r.RepeatEvery = 1
+	}
+	err := s.exec(ctx, `UPDATE recurrences SET name=?,type=?,source_id=?,target_id=?,amount=?,currency=?,description=?,category_id=?,start_date=?,interval_days=?,next_date=?,active=?,repeat_type=?,repeat_every=?,repeat_until=?,remaining_repetitions=? WHERE id=?`,
 		r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description, nullString(r.CategoryID),
-		r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active, r.ID)
+		r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active,
+		r.RepeatType, r.RepeatEvery, nullTime(r.RepeatUntil), r.RemainingRepetitions, r.ID)
 	return r, err
 }
 

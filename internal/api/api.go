@@ -26,6 +26,7 @@ import (
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
 	"github.com/justrightnow/mingwenfly-go/internal/ledger"
 	"github.com/justrightnow/mingwenfly-go/internal/notify"
+	"github.com/justrightnow/mingwenfly-go/internal/recurrence"
 	"github.com/justrightnow/mingwenfly-go/internal/rules"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
@@ -145,6 +146,8 @@ func (s *Server) Router() http.Handler {
 		r.Delete("/rule-groups/{id}", s.deleteRuleGroup)
 		r.Post("/recurrences", s.createRecurrence)
 		r.Get("/recurrences", s.listRecurrences)
+		r.Post("/recurrences/run-due", s.runDueRecurrences)
+		r.Get("/recurrences/{id}", s.getRecurrence)
 		r.Put("/recurrences/{id}", s.updateRecurrence)
 		r.Delete("/recurrences/{id}", s.deleteRecurrence)
 		r.Post("/recurrences/{id}/run", s.runRecurrence)
@@ -853,22 +856,74 @@ func (s *Server) deleteRule(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) getRecurrence(w http.ResponseWriter, r *http.Request) {
+	out, err := s.store.GetRecurrence(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func decodeRecurrenceBody(r *http.Request, base domain.Recurrence) (domain.Recurrence, error) {
+	var raw map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		return base, err
+	}
+	clearUntil := false
+	for _, field := range []string{"start_date", "next_date", "repeat_until"} {
+		value, ok := raw[field]
+		if !ok {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal(value, &text); err != nil {
+			continue
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			if field == "repeat_until" {
+				clearUntil = true
+			}
+			delete(raw, field)
+			continue
+		}
+		if t, err := time.Parse("2006-01-02", text); err == nil {
+			text = t.Format(time.RFC3339)
+		}
+		encoded, _ := json.Marshal(text)
+		raw[field] = encoded
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return base, err
+	}
+	if err := json.Unmarshal(data, &base); err != nil {
+		return base, err
+	}
+	if clearUntil {
+		base.RepeatUntil = time.Time{}
+	}
+	return base, nil
+}
+
 func (s *Server) updateRecurrence(w http.ResponseWriter, r *http.Request) {
-	var in domain.Recurrence
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Amount == "" || in.Currency == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("name, amount and currency are required"))
+	id := chi.URLParam(r, "id")
+	in, err := s.store.GetRecurrence(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	if !in.Type.Valid() {
-		writeErr(w, http.StatusBadRequest, errors.New("invalid transaction type"))
+	in, err = decodeRecurrenceBody(r, in)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	in.ID = chi.URLParam(r, "id")
-	if in.StartDate.IsZero() {
-		in.StartDate = time.Now().UTC().Truncate(24 * time.Hour)
-	}
-	if in.NextDate.IsZero() {
-		in.NextDate = in.StartDate
+	in.ID = id
+	in = recurrence.Normalize(in)
+	if err := recurrence.Validate(in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
 	}
 	out, err := s.store.UpdateRecurrence(r.Context(), in)
 	if err != nil {
@@ -1084,6 +1139,17 @@ func (s *Server) getBudget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, computeBudgetUsage(b, txs, b.StartDate, b.EndDate))
+}
+
+func parseDateParam(raw string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t, nil
+	}
+	t, err := time.Parse("2006-01-02", raw)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return t.Add(24*time.Hour - time.Second), nil
 }
 
 func parseReportRange(q url.Values) (from, to time.Time, hasFrom, hasTo bool, err error) {
@@ -1944,13 +2010,9 @@ func sameTags(a, b []string) bool {
 }
 
 func (s *Server) createRecurrence(w http.ResponseWriter, r *http.Request) {
-	var in domain.Recurrence
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Amount == "" || in.Currency == "" {
-		writeErr(w, 400, errors.New("name, amount and currency are required"))
-		return
-	}
-	if !in.Type.Valid() {
-		writeErr(w, 400, errors.New("invalid transaction type"))
+	in, err := decodeRecurrenceBody(r, domain.Recurrence{})
+	if err != nil {
+		writeErr(w, 400, err)
 		return
 	}
 	if in.StartDate.IsZero() {
@@ -1959,8 +2021,10 @@ func (s *Server) createRecurrence(w http.ResponseWriter, r *http.Request) {
 	if in.NextDate.IsZero() {
 		in.NextDate = in.StartDate
 	}
-	if in.IntervalDays <= 0 {
-		in.IntervalDays = 30
+	in = recurrence.Normalize(in)
+	if err := recurrence.Validate(in); err != nil {
+		writeErr(w, 400, err)
+		return
 	}
 	in.Active = true
 	out, err := s.store.CreateRecurrence(r.Context(), in)
@@ -1980,46 +2044,138 @@ func (s *Server) listRecurrences(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+type recurrenceRunResult struct {
+	RecurrenceID         string               `json:"recurrence_id"`
+	Name                 string               `json:"name"`
+	Date                 time.Time            `json:"date"`
+	GroupID              string               `json:"group_id"`
+	NextDate             time.Time            `json:"next_date"`
+	RemainingRepetitions int                  `json:"remaining_repetitions"`
+	Active               bool                 `json:"active"`
+	Transactions         []domain.Transaction `json:"transactions,omitempty"`
+}
+
+// executeRecurrence creates the transaction for the recurrence's next date and
+// advances its schedule.
+func (s *Server) executeRecurrence(ctx context.Context, r *http.Request, rec domain.Recurrence) (recurrenceRunResult, domain.Recurrence, error) {
+	if err := recurrence.CanRun(rec); err != nil {
+		return recurrenceRunResult{}, rec, err
+	}
+	runDate := rec.NextDate
+	in := createTransactionRequest{
+		Type: rec.Type, SourceID: rec.SourceID, TargetID: rec.TargetID, Amount: rec.Amount,
+		Currency: rec.Currency, Description: rec.Description, Date: runDate.Format(time.RFC3339),
+		CategoryID: rec.CategoryID, RecurrenceID: rec.ID,
+	}
+	result, status, err := s.createTransactionInternal(ctx, in)
+	if err != nil {
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		return recurrenceRunResult{}, rec, err
+	}
+	next, remaining, active := recurrence.Advance(rec)
+	rec.NextDate = next
+	rec.RemainingRepetitions = remaining
+	rec.Active = active
+	if _, err := s.store.UpdateRecurrence(ctx, rec); err != nil {
+		return recurrenceRunResult{}, rec, err
+	}
+	_ = s.webhook.Send(ctx, "recurrence.executed", map[string]any{
+		"recurrence_id":         rec.ID,
+		"group_id":              result.GroupID,
+		"date":                  runDate.Format(time.RFC3339),
+		"next_date":             next.Format(time.RFC3339),
+		"remaining_repetitions": remaining,
+		"active":                active,
+	})
+	_ = s.store.CreateAuditEntry(ctx, s.actor(r), "recurrence.executed", "recurrence", rec.ID, next.Format(time.RFC3339))
+	out := recurrenceRunResult{
+		RecurrenceID: rec.ID, Name: rec.Name, Date: runDate, GroupID: result.GroupID,
+		NextDate: next, RemainingRepetitions: remaining, Active: active, Transactions: result.Transactions,
+	}
+	return out, rec, nil
+}
+
 func (s *Server) runRecurrence(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	rec, err := s.store.GetRecurrence(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, errors.New("recurrence not found"))
+		return
+	}
+	if err := recurrence.CanRun(rec); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	res, _, err := s.executeRecurrence(r.Context(), r, rec)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"created": true, "next_date": res.NextDate, "remaining_repetitions": res.RemainingRepetitions,
+		"active": res.Active, "transactions": res.Transactions,
+	})
+}
+
+func (s *Server) runDueRecurrences(w http.ResponseWriter, r *http.Request) {
+	asOf := time.Now().UTC()
+	if raw := r.URL.Query().Get("as_of"); raw != "" {
+		parsed, err := parseDateParam(raw)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, errors.New("as_of must be YYYY-MM-DD or RFC3339"))
+			return
+		}
+		asOf = parsed
+	} else {
+		var body struct {
+			AsOf string `json:"as_of"`
+		}
+		if r.Body != nil {
+			if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.AsOf != "" {
+				parsed, err := parseDateParam(body.AsOf)
+				if err != nil {
+					writeErr(w, http.StatusBadRequest, errors.New("as_of must be YYYY-MM-DD or RFC3339"))
+					return
+				}
+				asOf = parsed
+			}
+		}
+	}
 	items, err := s.store.ListRecurrences(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	var found *domain.Recurrence
-	for i := range items {
-		if items[i].ID == id {
-			found = &items[i]
+	const maxRuns = 500
+	var results []recurrenceRunResult
+	failures := []map[string]any{}
+	executed := 0
+	for _, rec := range items {
+		for executed < maxRuns {
+			if err := recurrence.CanRun(rec); err != nil {
+				break
+			}
+			if rec.NextDate.After(asOf) {
+				break
+			}
+			res, updated, err := s.executeRecurrence(r.Context(), r, rec)
+			if err != nil {
+				failures = append(failures, map[string]any{"recurrence_id": rec.ID, "name": rec.Name, "error": err.Error()})
+				break
+			}
+			results = append(results, res)
+			rec = updated
+			executed++
+		}
+		if executed >= maxRuns {
 			break
 		}
 	}
-	if found == nil || !found.Active {
-		writeErr(w, http.StatusNotFound, errors.New("recurrence not found"))
-		return
-	}
-	in := createTransactionRequest{
-		Type: found.Type, SourceID: found.SourceID, TargetID: found.TargetID, Amount: found.Amount,
-		Currency: found.Currency, Description: found.Description, Date: found.NextDate.Format(time.RFC3339),
-		CategoryID: found.CategoryID,
-	}
-	result, status, err := s.createTransactionInternal(r.Context(), in)
-	if err != nil {
-		writeErr(w, status, err)
-		return
-	}
-	next := found.NextDate.AddDate(0, 0, found.IntervalDays)
-	if err := s.store.UpdateRecurrenceNextDate(r.Context(), id, next); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	_ = s.webhook.Send(r.Context(), "recurrence.executed", map[string]any{
-		"recurrence_id": id,
-		"group_id":      result.GroupID,
-		"next_date":     next.Format(time.RFC3339),
+	writeJSON(w, http.StatusOK, map[string]any{
+		"as_of": asOf, "executed": executed, "results": results, "failures": failures,
 	})
-	_ = s.store.CreateAuditEntry(r.Context(), s.actor(r), "recurrence.executed", "recurrence", id, next.Format(time.RFC3339))
-	writeJSON(w, http.StatusOK, map[string]any{"created": true, "next_date": next, "transactions": result.Transactions})
 }
 
 func (s *Server) actor(r *http.Request) string {

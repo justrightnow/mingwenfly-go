@@ -765,3 +765,107 @@ func TestRuleEngineTriggersGroupsAndRun(t *testing.T) {
 		t.Fatalf("test rule: %d %s", test.Code, test.Body.String())
 	}
 }
+
+func TestRecurrenceSchedulingAndRunDue(t *testing.T) {
+	s, st := newTestServer(t)
+	src := createTestAccount(t, st, "bank")
+	target := createTestAccount(t, st, "rent")
+
+	// Validation errors.
+	bad := `{"name":"bad","type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + src.ID + `","amount":"10","currency":"CNY","start_date":"2026-01-01"}`
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/recurrences", bad); w.Code != 400 {
+		t.Fatalf("self-transfer recurrence should fail: %d %s", w.Code, w.Body.String())
+	}
+	badRepeat := `{"name":"bad","type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"10","currency":"CNY","start_date":"2026-01-01","repeat_type":"fortnightly"}`
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/recurrences", badRepeat); w.Code != 400 {
+		t.Fatalf("bad repeat type should fail: %d %s", w.Code, w.Body.String())
+	}
+
+	// Monthly recurrence clamped to month end, limited to two repetitions.
+	monthly := `{"name":"rent","type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"100.00","currency":"CNY","start_date":"2026-01-31","repeat_type":"monthly","repeat_every":1,"remaining_repetitions":2}`
+	w := request(t, s.Router(), http.MethodPost, "/api/v1/recurrences", monthly)
+	if w.Code != 201 {
+		t.Fatalf("create monthly recurrence: %d %s", w.Code, w.Body.String())
+	}
+	var created domain.Recurrence
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.RepeatType != "monthly" || created.RepeatEvery != 1 || created.RemainingRepetitions != 2 {
+		t.Fatalf("unexpected recurrence: %+v", created)
+	}
+
+	// Daily recurrence bounded by repeat_until.
+	daily := `{"name":"coffee","type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"5.00","currency":"CNY","start_date":"2026-04-01","repeat_type":"daily","repeat_until":"2026-04-03"}`
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/recurrences", daily)
+	if w.Code != 201 {
+		t.Fatalf("create daily recurrence: %d %s", w.Code, w.Body.String())
+	}
+
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/recurrences/run-due?as_of=2026-04-10", "")
+	if w.Code != 200 {
+		t.Fatalf("run due: %d %s", w.Code, w.Body.String())
+	}
+	var due struct {
+		AsOf     time.Time `json:"as_of"`
+		Executed int       `json:"executed"`
+		Results  []struct {
+			RecurrenceID string    `json:"recurrence_id"`
+			Date         time.Time `json:"date"`
+			NextDate     time.Time `json:"next_date"`
+			Active       bool      `json:"active"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &due); err != nil {
+		t.Fatal(err)
+	}
+	if due.Executed != 5 {
+		t.Fatalf("executed = %d, want 5: %s", due.Executed, w.Body.String())
+	}
+	var monthlyDates []time.Time
+	for _, res := range due.Results {
+		if res.RecurrenceID == created.ID {
+			monthlyDates = append(monthlyDates, res.Date)
+		}
+	}
+	want := []time.Time{
+		time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC),
+	}
+	if len(monthlyDates) != 2 || !monthlyDates[0].Equal(want[0]) || !monthlyDates[1].Equal(want[1]) {
+		t.Fatalf("monthly run dates = %v, want %v", monthlyDates, want)
+	}
+
+	// Both recurrences should now be inactive; a second run executes nothing.
+	w = request(t, s.Router(), http.MethodPost, "/api/v1/recurrences/run-due?as_of=2026-04-10", "")
+	if err := json.Unmarshal(w.Body.Bytes(), &due); err != nil {
+		t.Fatal(err)
+	}
+	if due.Executed != 0 {
+		t.Fatalf("second run executed = %d, want 0", due.Executed)
+	}
+
+	w = request(t, s.Router(), http.MethodGet, "/api/v1/recurrences/"+created.ID, "")
+	if w.Code != 200 {
+		t.Fatalf("get recurrence: %d %s", w.Code, w.Body.String())
+	}
+	var got domain.Recurrence
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Active || got.RemainingRepetitions != 0 {
+		t.Fatalf("monthly recurrence should be exhausted: %+v", got)
+	}
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/recurrences/"+created.ID+"/run", ""); w.Code != http.StatusConflict {
+		t.Fatalf("inactive run should return 409: %d %s", w.Code, w.Body.String())
+	}
+
+	txs, err := st.ListTransactions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each transaction group stores two mirrored journal lines.
+	if len(txs) != 10 {
+		t.Fatalf("transactions = %d, want 10", len(txs))
+	}
+}

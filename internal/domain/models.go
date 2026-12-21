@@ -116,19 +116,23 @@ type Rule struct {
 
 // Recurrence is a scheduled transaction template.
 type Recurrence struct {
-	ID           string          `json:"id"`
-	Name         string          `json:"name"`
-	Type         TransactionType `json:"type"`
-	SourceID     string          `json:"source_id"`
-	TargetID     string          `json:"target_id"`
-	Amount       string          `json:"amount"`
-	Currency     string          `json:"currency"`
-	Description  string          `json:"description"`
-	CategoryID   string          `json:"category_id,omitempty"`
-	StartDate    time.Time       `json:"start_date"`
-	IntervalDays int             `json:"interval_days"`
-	NextDate     time.Time       `json:"next_date"`
-	Active       bool            `json:"active"`
+	ID                   string          `json:"id"`
+	Name                 string          `json:"name"`
+	Type                 TransactionType `json:"type"`
+	SourceID             string          `json:"source_id"`
+	TargetID             string          `json:"target_id"`
+	Amount               string          `json:"amount"`
+	Currency             string          `json:"currency"`
+	Description          string          `json:"description"`
+	CategoryID           string          `json:"category_id,omitempty"`
+	StartDate            time.Time       `json:"start_date"`
+	IntervalDays         int             `json:"interval_days"`
+	NextDate             time.Time       `json:"next_date"`
+	Active               bool            `json:"active"`
+	RepeatType           string          `json:"repeat_type"`
+	RepeatEvery          int             `json:"repeat_every"`
+	RepeatUntil          time.Time       `json:"repeat_until,omitempty"`
+	RemainingRepetitions int             `json:"remaining_repetitions"`
 }
 
 // Transaction is one balanced journal line. A group of two lines forms a complete movement.

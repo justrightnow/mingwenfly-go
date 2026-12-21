@@ -20,7 +20,8 @@ Base path: `/api/v1`
 - `GET /transactions/export` — export journal lines as CSV
 - `POST /rules`, `GET /rules`, `GET /rules/{id}`, `PUT /rules/{id}`, `DELETE /rules/{id}`, `POST /rules/test`, `POST /rules/run` (`rule_id`, `dry_run`)
 - `POST /rule-groups`, `GET /rule-groups`, `PUT /rule-groups/{id}`, `DELETE /rule-groups/{id}`
-- `POST /recurrences`, `GET /recurrences`, `PUT /recurrences/{id}`, `DELETE /recurrences/{id}`, `POST /recurrences/{id}/run`
+- `POST /recurrences`, `GET /recurrences`, `GET /recurrences/{id}`, `PUT /recurrences/{id}`, `DELETE /recurrences/{id}`, `POST /recurrences/{id}/run`
+- `POST /recurrences/run-due` — execute all due recurrences up to `as_of` (query or JSON body, defaults to now); catches up missed occurrences
 - `POST /piggy-banks`, `GET /piggy-banks`, `POST /piggy-banks/{id}/deposit`, `POST /piggy-banks/{id}/withdraw`
 - `GET /audit-log`
 - `POST /exchange-rates`, `GET /exchange-rates`, `GET /exchange-rates/convert?amount=...&source=...&target=...&date=...`
@@ -54,6 +55,13 @@ A generated OpenAPI 3 document is available at `/openapi.json`.
 Transaction requests accept `external_id`, `notes`, `piggy_bank_id`, `cleared`,
 and `recurrence_id`, which preserve Firefly III-compatible metadata including
 Pocketmoney import identifiers.
+
+Recurrences support `repeat_type` (`daily`, `weekly`, `monthly`, `yearly`, or
+`n_days` with `interval_days`), `repeat_every`, optional `repeat_until` and
+`remaining_repetitions` (0 means unlimited). Dates accept `YYYY-MM-DD` or
+RFC3339. Monthly/yearly schedules clamp to the last day of shorter months
+(e.g. Jan 31 → Feb 28). Running a recurrence advances `next_date` and
+deactivates it when repetitions or `repeat_until` are exhausted.
 
 `GET /reports/summary?currency=USD` converts totals using the closest earlier
 exchange rate from `exchange_rates`.
