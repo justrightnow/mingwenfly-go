@@ -37,10 +37,10 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 
 ## 4. CSV import/export
 
-- 🟡 Basic CSV import/export (id-based columns)
-- ⬜ Flexible column mapping and Firefly III style headers
-- ⬜ Duplicate detection and import summary
-- ⬜ Filtered export
+- ✅ CSV import/export with expanded columns (budget, notes, external id, cleared, tags)
+- ✅ Flexible column mapping and Firefly III style headers (id or name resolution)
+- ✅ Duplicate detection and import summary (created categories/tags, skipped duplicates, row errors)
+- ✅ Filtered export (same filters as transaction listing, one row per group)
 
 ## 5. Rules engine
 

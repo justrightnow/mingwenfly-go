@@ -44,14 +44,15 @@ func Handler() http.Handler {
 			"/api/v1/transactions/import": map[string]any{
 				"post": map[string]any{
 					"summary":     "ImportTransactionsCSV",
-					"description": "Import CSV rows and create balanced transaction groups",
+					"description": "Import CSV rows with flexible headers; resolves accounts/categories/tags by id or name, skips duplicates unless allow_duplicates=true, returns import summary",
 					"responses":   map[string]any{"201": map[string]any{"description": "Created"}},
 				},
 			},
 			"/api/v1/transactions/export": map[string]any{
 				"get": map[string]any{
-					"summary":   "ExportTransactionsCSV",
-					"responses": map[string]any{"200": map[string]any{"description": "CSV document"}},
+					"summary":     "ExportTransactionsCSV",
+					"description": "Export one row per transaction group; supports transaction filters (account_id, type, category_id, tag_id, budget_id, date_from, date_to)",
+					"responses":   map[string]any{"200": map[string]any{"description": "CSV document"}},
 				},
 			},
 			"/api/v1/rules": map[string]any{

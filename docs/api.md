@@ -16,8 +16,8 @@ Base path: `/api/v1`
 - `GET /transactions/deleted`, `POST /transactions/{id}/restore`
 - `POST /accounts/{id}/balance` — signed manual balance adjustment
 +- `POST /transfers` — account-to-account transfer with insufficient-funds check
-- `POST /transactions/import` — import CSV rows; creates two balanced journal lines per row
-- `GET /transactions/export` — export journal lines as CSV
+- `POST /transactions/import` — import CSV rows; flexible/Firefly-style headers, resolves accounts/categories/tags by id or name, creates missing categories/tags, skips duplicates by default (`allow_duplicates=true` to override), returns import summary
+- `GET /transactions/export` — export one row per transaction group as CSV; supports the same filters as `GET /transactions`
 - `POST /rules`, `GET /rules`, `GET /rules/{id}`, `PUT /rules/{id}`, `DELETE /rules/{id}`, `POST /rules/test`, `POST /rules/run` (`rule_id`, `dry_run`)
 - `POST /rule-groups`, `GET /rule-groups`, `PUT /rule-groups/{id}`, `DELETE /rule-groups/{id}`
 - `POST /recurrences`, `GET /recurrences`, `GET /recurrences/{id}`, `PUT /recurrences/{id}`, `DELETE /recurrences/{id}`, `POST /recurrences/{id}/run`
@@ -58,6 +58,13 @@ A generated OpenAPI 3 document is available at `/openapi.json`.
 Transaction requests accept `external_id`, `notes`, `piggy_bank_id`, `cleared`,
 and `recurrence_id`, which preserve Firefly III-compatible metadata including
 Pocketmoney import identifiers.
+
+CSV import accepts headers such as `date`, `type`, `amount`, `currency_code`,
+`description`, `source_account`/`from_account`, `destination_account`/`to_account`,
+`category`, `budget`, `tags`, `notes`, `external_id` and `cleared`. Missing
+`type` defaults to `withdrawal`, missing currency defaults to `CNY`, and
+negative amounts are treated as positive absolute values. Row-level problems
+are reported in the summary `errors` array.
 
 Recurrences support `repeat_type` (`daily`, `weekly`, `monthly`, `yearly`, or
 `n_days` with `interval_days`), `repeat_every`, optional `repeat_until` and

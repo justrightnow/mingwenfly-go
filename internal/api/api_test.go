@@ -1028,3 +1028,88 @@ func TestReportDateRangesAndNewReports(t *testing.T) {
 		t.Fatalf("invalid range should be 400: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestCSVImportMappingNamesDuplicatesAndExportFilters(t *testing.T) {
+	s, st := newTestServer(t)
+	ctx := context.Background()
+	bank, err := st.CreateAccount(ctx, domain.Account{Name: "Bank Account", Type: domain.AccountAsset, Currency: "CNY", IncludeNetWorth: true, Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	groceries, err := st.CreateAccount(ctx, domain.Account{Name: "Groceries", Type: domain.AccountExpense, Currency: "CNY", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvBody := "Type,Date,Description,Amount,Currency Code,Source Account,Destination Account,Category,Tags,Notes,Cleared\n" +
+		"withdrawal,2026-01-05,lunch,\"1,200.50\",cny,Bank Account,Groceries,Dining,food;work,team lunch,yes\n" +
+		"withdrawal,2026-01-05,lunch,\"1,200.50\",cny,Bank Account,Groceries,Dining,food;work,team lunch,yes\n" +
+		"withdrawal,2026-02-05,dinner,30,cny,Bank Account,Groceries,Dining,food,,\n"
+	postImport := func() importSummary {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/transactions/import", strings.NewReader(csvBody))
+		w := httptest.NewRecorder()
+		s.Router().ServeHTTP(w, req)
+		if w.Code != 201 {
+			t.Fatalf("import: %d %s", w.Code, w.Body.String())
+		}
+		var summary importSummary
+		if err := json.Unmarshal(w.Body.Bytes(), &summary); err != nil {
+			t.Fatal(err)
+		}
+		return summary
+	}
+	summary := postImport()
+	if summary.TotalRows != 3 || summary.ImportedTransactions != 2 || summary.SkippedDuplicates != 1 || len(summary.Errors) != 0 {
+		t.Fatalf("unexpected import summary: %+v", summary)
+	}
+	if len(summary.CreatedCategories) != 1 || summary.CreatedCategories[0] != "Dining" {
+		t.Fatalf("created categories: %v", summary.CreatedCategories)
+	}
+	if len(summary.CreatedTags) != 2 {
+		t.Fatalf("created tags: %v", summary.CreatedTags)
+	}
+
+	// Re-importing the same file skips every row as duplicate.
+	again := postImport()
+	if again.ImportedTransactions != 0 || again.SkippedDuplicates != 3 {
+		t.Fatalf("re-import summary: %+v", again)
+	}
+
+	txs, err := st.ListTransactions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(txs) != 4 {
+		t.Fatalf("journal lines = %d, want 4", len(txs))
+	}
+	found := false
+	for _, tx := range txs {
+		if tx.Description == "lunch" {
+			found = true
+			if tx.CategoryID == "" || len(tx.TagIDs) != 2 || tx.Notes != "team lunch" || !tx.Cleared {
+				t.Fatalf("imported metadata missing: %+v", tx)
+			}
+			if tx.SourceID != bank.ID || tx.TargetID != groceries.ID {
+				t.Fatalf("name resolution failed: %+v", tx)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("lunch transaction not imported")
+	}
+
+	// Filtered export returns one row per group and respects filters.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/transactions/export?account_id="+bank.ID+"&date_from=2026-01-01&date_to=2026-01-31&type=withdrawal", nil)
+	w := httptest.NewRecorder()
+	s.Router().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("export: %d %s", w.Code, w.Body.String())
+	}
+	rows := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+	if len(rows) != 2 {
+		t.Fatalf("exported lines = %d, want header + 1 row: %s", len(rows), w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "lunch") || strings.Contains(w.Body.String(), "dinner") {
+		t.Fatalf("unexpected export body: %s", w.Body.String())
+	}
+}
