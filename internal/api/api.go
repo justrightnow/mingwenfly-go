@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -110,14 +111,17 @@ func (s *Server) Router() http.Handler {
 		r.Delete("/accounts/{id}", s.deleteAccount)
 		r.Post("/categories", s.createCategory)
 		r.Get("/categories", s.listCategories)
+		r.Get("/categories/{id}", s.getCategory)
 		r.Put("/categories/{id}", s.updateCategory)
 		r.Delete("/categories/{id}", s.deleteCategory)
 		r.Post("/tags", s.createTag)
 		r.Get("/tags", s.listTags)
+		r.Get("/tags/{id}", s.getTag)
 		r.Put("/tags/{id}", s.updateTag)
 		r.Delete("/tags/{id}", s.deleteTag)
 		r.Post("/budgets", s.createBudget)
 		r.Get("/budgets", s.listBudgets)
+		r.Get("/budgets/{id}", s.getBudget)
 		r.Put("/budgets/{id}", s.updateBudget)
 		r.Delete("/budgets/{id}", s.deleteBudget)
 		r.Post("/transactions", s.createTransaction)
@@ -143,6 +147,7 @@ func (s *Server) Router() http.Handler {
 		r.Get("/reports/summary", s.summary)
 		r.Get("/reports/categories", s.categoryReport)
 		r.Get("/reports/monthly", s.monthlyReport)
+		r.Get("/reports/budgets", s.budgetReport)
 		r.Get("/ledger/check", s.ledgerCheck)
 	})
 	return r
@@ -587,6 +592,15 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (s *Server) getCategory(w http.ResponseWriter, r *http.Request) {
+	out, err := s.store.GetCategory(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (s *Server) updateCategory(w http.ResponseWriter, r *http.Request) {
 	var in domain.Category
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" {
@@ -608,6 +622,15 @@ func (s *Server) deleteCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) getTag(w http.ResponseWriter, r *http.Request) {
+	out, err := s.store.GetTag(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) updateTag(w http.ResponseWriter, r *http.Request) {
@@ -634,19 +657,44 @@ func (s *Server) deleteTag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) updateBudget(w http.ResponseWriter, r *http.Request) {
-	var in domain.BudgetLimit
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Amount == "" || in.Currency == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("name, amount and currency are required"))
+	id := chi.URLParam(r, "id")
+	current, err := s.store.GetBudget(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	in.ID = chi.URLParam(r, "id")
-	if in.StartDate.IsZero() {
-		in.StartDate = time.Now().UTC().Truncate(24 * time.Hour)
+	var in budgetRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
 	}
-	if in.EndDate.IsZero() {
-		in.EndDate = in.StartDate.AddDate(0, 1, 0).Add(-time.Second)
+	next := current
+	if in.Name != "" {
+		next.Name = strings.TrimSpace(in.Name)
 	}
-	out, err := s.store.UpdateBudget(r.Context(), in)
+	if in.Amount != "" {
+		next.Amount = in.Amount
+	}
+	if in.Currency != "" {
+		next.Currency = strings.ToUpper(strings.TrimSpace(in.Currency))
+	}
+	if !in.StartDate.IsZero() {
+		next.StartDate = in.StartDate
+	}
+	if !in.EndDate.IsZero() {
+		next.EndDate = in.EndDate
+	}
+	if in.Active != nil {
+		next.Active = *in.Active
+	}
+	if in.Notes != nil {
+		next.Notes = *in.Notes
+	}
+	if err := validateBudget(next.Name, next.Amount, next.Currency, next.StartDate, next.EndDate); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	out, err := s.store.UpdateBudget(r.Context(), next)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -773,23 +821,112 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+type budgetRequest struct {
+	Name      string    `json:"name"`
+	Amount    string    `json:"amount"`
+	Currency  string    `json:"currency"`
+	StartDate time.Time `json:"start_date"`
+	EndDate   time.Time `json:"end_date"`
+	Active    *bool     `json:"active"`
+	Notes     *string   `json:"notes"`
+}
+
+type budgetUsage struct {
+	domain.BudgetLimit
+	Spent            string  `json:"spent"`
+	Remaining        string  `json:"remaining"`
+	Percent          float64 `json:"percent"`
+	TransactionCount int     `json:"transaction_count"`
+	OverBudget       bool    `json:"over_budget"`
+}
+
+func monthStart(t time.Time) time.Time {
+	u := t.UTC()
+	return time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
+func validateBudget(name, amount, currency string, start, end time.Time) error {
+	if strings.TrimSpace(name) == "" || amount == "" || strings.TrimSpace(currency) == "" {
+		return errors.New("name, amount and currency are required")
+	}
+	d, err := decimal.NewFromString(amount)
+	if err != nil {
+		return fmt.Errorf("invalid amount: %w", err)
+	}
+	if !d.IsPositive() {
+		return errors.New("amount must be positive")
+	}
+	if end.Before(start) {
+		return errors.New("end_date must not be before start_date")
+	}
+	return nil
+}
+
+func computeBudgetUsage(b domain.BudgetLimit, txs []domain.Transaction, from, to time.Time) budgetUsage {
+	spent := decimal.Zero
+	count := 0
+	seen := make(map[string]bool)
+	for _, tx := range txs {
+		if tx.Type != domain.TxWithdrawal || tx.BudgetID != b.ID {
+			continue
+		}
+		if tx.Amount.Currency != b.Currency {
+			continue
+		}
+		if tx.Date.Before(from) || tx.Date.After(to) {
+			continue
+		}
+		if seen[tx.GroupID] {
+			continue
+		}
+		seen[tx.GroupID] = true
+		spent = spent.Add(tx.Amount.Amount)
+		count++
+	}
+	limit, _ := decimal.NewFromString(b.Amount)
+	remaining := limit.Sub(spent)
+	percent := 0.0
+	if limit.IsPositive() {
+		f, _ := spent.Div(limit).Float64()
+		percent = math.Round(f*1000) / 10
+	}
+	return budgetUsage{
+		BudgetLimit:      b,
+		Spent:            spent.StringFixed(2),
+		Remaining:        remaining.StringFixed(2),
+		Percent:          percent,
+		TransactionCount: count,
+		OverBudget:       spent.GreaterThan(limit),
+	}
+}
+
 func (s *Server) createBudget(w http.ResponseWriter, r *http.Request) {
-	var in domain.BudgetLimit
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Amount == "" || in.Currency == "" {
-		writeErr(w, 400, errors.New("name, amount and currency are required"))
+	var in budgetRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, err)
 		return
 	}
-	if _, err := decimal.NewFromString(in.Amount); err != nil {
-		writeErr(w, 400, fmt.Errorf("invalid amount: %w", err))
+	b := domain.BudgetLimit{
+		Name: strings.TrimSpace(in.Name), Amount: in.Amount, Currency: strings.ToUpper(strings.TrimSpace(in.Currency)),
+		StartDate: in.StartDate, EndDate: in.EndDate, Active: true,
+	}
+	if in.Active != nil {
+		b.Active = *in.Active
+	}
+	if in.Notes != nil {
+		b.Notes = *in.Notes
+	}
+	if b.StartDate.IsZero() {
+		b.StartDate = monthStart(time.Now())
+	}
+	if b.EndDate.IsZero() {
+		b.EndDate = b.StartDate.AddDate(0, 1, 0).Add(-time.Second)
+	}
+	if err := validateBudget(b.Name, b.Amount, b.Currency, b.StartDate, b.EndDate); err != nil {
+		writeErr(w, 400, err)
 		return
 	}
-	if in.StartDate.IsZero() {
-		in.StartDate = time.Now().UTC().Truncate(24 * time.Hour)
-	}
-	if in.EndDate.IsZero() {
-		in.EndDate = in.StartDate.AddDate(0, 1, 0).Add(-time.Second)
-	}
-	out, err := s.store.CreateBudget(r.Context(), in)
+	out, err := s.store.CreateBudget(r.Context(), b)
 	if err != nil {
 		writeErr(w, 400, err)
 		return
@@ -798,12 +935,100 @@ func (s *Server) createBudget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listBudgets(w http.ResponseWriter, r *http.Request) {
-	out, err := s.store.ListBudgets(r.Context())
+	budgets, err := s.store.ListBudgets(r.Context())
 	if err != nil {
 		writeErr(w, 500, err)
 		return
 	}
+	txs, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	out := make([]budgetUsage, 0, len(budgets))
+	for _, b := range budgets {
+		out = append(out, computeBudgetUsage(b, txs, b.StartDate, b.EndDate))
+	}
 	writeJSON(w, 200, out)
+}
+
+func (s *Server) getBudget(w http.ResponseWriter, r *http.Request) {
+	b, err := s.store.GetBudget(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	txs, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, computeBudgetUsage(b, txs, b.StartDate, b.EndDate))
+}
+
+func parseReportRange(q url.Values) (from, to time.Time, hasFrom, hasTo bool, err error) {
+	parse := func(raw string, endOfDay bool) (time.Time, error) {
+		if raw == "" {
+			return time.Time{}, nil
+		}
+		if t, e := time.Parse(time.RFC3339, raw); e == nil {
+			return t, nil
+		}
+		t, e := time.Parse("2006-01-02", raw)
+		if e != nil {
+			return time.Time{}, fmt.Errorf("invalid date %q: use YYYY-MM-DD or RFC3339", raw)
+		}
+		if endOfDay {
+			t = t.Add(24*time.Hour - time.Second)
+		}
+		return t, nil
+	}
+	if from, err = parse(q.Get("date_from"), false); err != nil {
+		return
+	}
+	if to, err = parse(q.Get("date_to"), true); err != nil {
+		return
+	}
+	hasFrom = !from.IsZero()
+	hasTo = !to.IsZero()
+	if hasFrom && hasTo && to.Before(from) {
+		err = errors.New("date_to must not be before date_from")
+	}
+	return
+}
+
+func (s *Server) budgetReport(w http.ResponseWriter, r *http.Request) {
+	budgets, err := s.store.ListBudgets(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	txs, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	from, to, hasFrom, hasTo, err := parseReportRange(r.URL.Query())
+	if err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	out := make([]budgetUsage, 0, len(budgets))
+	for _, b := range budgets {
+		start, end := b.StartDate, b.EndDate
+		if hasFrom {
+			start = from
+		}
+		if hasTo {
+			end = to
+		}
+		out = append(out, computeBudgetUsage(b, txs, start, end))
+	}
+	writeJSON(w, 200, map[string]any{
+		"budgets":   out,
+		"date_from": r.URL.Query().Get("date_from"),
+		"date_to":   r.URL.Query().Get("date_to"),
+	})
 }
 
 type createTransactionRequest struct {
@@ -1127,6 +1352,7 @@ func filterTransactions(txs []domain.Transaction, q url.Values) []domain.Transac
 	typ := q.Get("type")
 	categoryID := q.Get("category_id")
 	tagID := q.Get("tag_id")
+	budgetID := q.Get("budget_id")
 	dateFrom := q.Get("date_from")
 	dateTo := q.Get("date_to")
 	limit := 0
@@ -1147,6 +1373,9 @@ func filterTransactions(txs []domain.Transaction, q url.Values) []domain.Transac
 			continue
 		}
 		if tagID != "" && !containsString(tx.TagIDs, tagID) {
+			continue
+		}
+		if budgetID != "" && tx.BudgetID != budgetID {
 			continue
 		}
 		date := tx.Date.Format("2006-01-02")

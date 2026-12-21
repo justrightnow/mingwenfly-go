@@ -71,6 +71,13 @@ func Handler() http.Handler {
 			"/api/v1/reports/monthly": map[string]any{
 				"get": operation("MonthlyReport", "Get income and expense by month", "object"),
 			},
+			"/api/v1/reports/budgets": map[string]any{
+				"get": operation("BudgetReport", "Get budget limits with spent and remaining amounts", "object"),
+			},
+			"/api/v1/budgets": map[string]any{
+				"get":  operation("ListBudgets", "List budgets with usage", "array"),
+				"post": operation("CreateBudget", "Create a budget limit", "object"),
+			},
 			"/api/v1/ledger/check": map[string]any{
 				"get": operation("LedgerCheck", "Check double-entry consistency and account balances", "object"),
 			},

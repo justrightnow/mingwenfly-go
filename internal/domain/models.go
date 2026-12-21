@@ -77,6 +77,8 @@ type BudgetLimit struct {
 	Currency  string    `json:"currency"`
 	StartDate time.Time `json:"start_date"`
 	EndDate   time.Time `json:"end_date"`
+	Active    bool      `json:"active"`
+	Notes     string    `json:"notes,omitempty"`
 }
 
 // Rule automatically changes a transaction field when a condition matches.

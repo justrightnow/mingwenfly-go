@@ -50,6 +50,9 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 			return nil, fmt.Errorf("init sqlite schema: %w", err)
 		}
 		st := &Store{db: db}
+		if err := st.migrate(ctx); err != nil {
+			return nil, fmt.Errorf("migrate sqlite schema: %w", err)
+		}
 		st.hasUsers = st.hasAnyUser(ctx)
 		return st, nil
 	case "postgres":
@@ -61,6 +64,9 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 			return nil, fmt.Errorf("init postgres schema: %w", err)
 		}
 		st := &Store{db: db, pg: true}
+		if err := st.migrate(ctx); err != nil {
+			return nil, fmt.Errorf("migrate postgres schema: %w", err)
+		}
 		st.hasUsers = st.hasAnyUser(ctx)
 		return st, nil
 	default:
@@ -85,6 +91,62 @@ func (s *Store) bind(query string) string {
 		return query
 	}
 	return strings.ReplaceAll(query, "?", "$")
+}
+
+// migrate adds columns introduced after the initial schema to existing
+// databases. CREATE TABLE IF NOT EXISTS does not alter existing tables.
+func (s *Store) migrate(ctx context.Context) error {
+	columns := []struct {
+		table, column, ddl string
+	}{
+		{"budgets", "active", "INTEGER NOT NULL DEFAULT 1"},
+		{"budgets", "notes", "TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, c := range columns {
+		if err := s.ensureColumn(ctx, c.table, c.column, c.ddl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) ensureColumn(ctx context.Context, table, column, ddl string) error {
+	var exists bool
+	if s.pg {
+		err := s.db.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name=$1 AND column_name=$2)`,
+			table, column).Scan(&exists)
+		if err != nil {
+			return err
+		}
+	} else {
+		rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var cid, notNull, pk int
+			var name, typ string
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+				rows.Close()
+				return err
+			}
+			if name == column {
+				exists = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	if exists {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+ddl)
+	return err
 }
 
 func (s *Store) CreateAccount(ctx context.Context, in domain.Account) (domain.Account, error) {
@@ -204,13 +266,13 @@ func (s *Store) CreateBudget(ctx context.Context, b domain.BudgetLimit) (domain.
 	if b.ID == "" {
 		b.ID = uuid.NewString()
 	}
-	err := s.exec(ctx, `INSERT INTO budgets(id,name,amount,currency,start_date,end_date) VALUES (?,?,?,?,?,?)`,
-		b.ID, b.Name, b.Amount, b.Currency, b.StartDate.Format(time.RFC3339), b.EndDate.Format(time.RFC3339))
+	err := s.exec(ctx, `INSERT INTO budgets(id,name,amount,currency,start_date,end_date,active,notes) VALUES (?,?,?,?,?,?,?,?)`,
+		b.ID, b.Name, b.Amount, b.Currency, b.StartDate.Format(time.RFC3339), b.EndDate.Format(time.RFC3339), b.Active, b.Notes)
 	return b, err
 }
 
 func (s *Store) ListBudgets(ctx context.Context) ([]domain.BudgetLimit, error) {
-	rows, err := s.query(ctx, `SELECT id,name,amount,currency,start_date,end_date FROM budgets ORDER BY start_date`)
+	rows, err := s.query(ctx, `SELECT id,name,amount,currency,start_date,end_date,active,notes FROM budgets ORDER BY start_date`)
 	if err != nil {
 		return nil, err
 	}
@@ -219,14 +281,30 @@ func (s *Store) ListBudgets(ctx context.Context) ([]domain.BudgetLimit, error) {
 	for rows.Next() {
 		var b domain.BudgetLimit
 		var start, end string
-		if err := rows.Scan(&b.ID, &b.Name, &b.Amount, &b.Currency, &start, &end); err != nil {
+		var active int
+		if err := rows.Scan(&b.ID, &b.Name, &b.Amount, &b.Currency, &start, &end, &active, &b.Notes); err != nil {
 			return nil, err
 		}
 		b.StartDate, _ = time.Parse(time.RFC3339, start)
 		b.EndDate, _ = time.Parse(time.RFC3339, end)
+		b.Active = active != 0
 		out = append(out, b)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) GetBudget(ctx context.Context, id string) (domain.BudgetLimit, error) {
+	row := s.queryRow(ctx, `SELECT id,name,amount,currency,start_date,end_date,active,notes FROM budgets WHERE id=?`, id)
+	var b domain.BudgetLimit
+	var start, end string
+	var active int
+	if err := row.Scan(&b.ID, &b.Name, &b.Amount, &b.Currency, &start, &end, &active, &b.Notes); err != nil {
+		return domain.BudgetLimit{}, err
+	}
+	b.StartDate, _ = time.Parse(time.RFC3339, start)
+	b.EndDate, _ = time.Parse(time.RFC3339, end)
+	b.Active = active != 0
+	return b, nil
 }
 
 func (s *Store) CreateTransactions(ctx context.Context, txs []domain.Transaction) error {
@@ -717,12 +795,24 @@ func (s *Store) UpdateAccount(ctx context.Context, in domain.Account) (domain.Ac
 	return in, err
 }
 
+func (s *Store) GetCategory(ctx context.Context, id string) (domain.Category, error) {
+	var c domain.Category
+	err := s.queryRow(ctx, `SELECT id,name FROM categories WHERE id=?`, id).Scan(&c.ID, &c.Name)
+	return c, err
+}
+
 func (s *Store) UpdateCategory(ctx context.Context, c domain.Category) (domain.Category, error) {
 	return c, s.exec(ctx, `UPDATE categories SET name=? WHERE id=?`, c.Name, c.ID)
 }
 
 func (s *Store) DeleteCategory(ctx context.Context, id string) error {
 	return s.exec(ctx, `DELETE FROM categories WHERE id=?`, id)
+}
+
+func (s *Store) GetTag(ctx context.Context, id string) (domain.Tag, error) {
+	var t domain.Tag
+	err := s.queryRow(ctx, `SELECT id,name FROM tags WHERE id=?`, id).Scan(&t.ID, &t.Name)
+	return t, err
 }
 
 func (s *Store) UpdateTag(ctx context.Context, t domain.Tag) (domain.Tag, error) {
@@ -740,8 +830,8 @@ func (s *Store) UpdateBudget(ctx context.Context, b domain.BudgetLimit) (domain.
 	if _, err := decimal.NewFromString(b.Amount); err != nil {
 		return domain.BudgetLimit{}, fmt.Errorf("invalid amount: %w", err)
 	}
-	err := s.exec(ctx, `UPDATE budgets SET name=?,amount=?,currency=?,start_date=?,end_date=? WHERE id=?`,
-		b.Name, b.Amount, b.Currency, b.StartDate.Format(time.RFC3339), b.EndDate.Format(time.RFC3339), b.ID)
+	err := s.exec(ctx, `UPDATE budgets SET name=?,amount=?,currency=?,start_date=?,end_date=?,active=?,notes=? WHERE id=?`,
+		b.Name, b.Amount, b.Currency, b.StartDate.Format(time.RFC3339), b.EndDate.Format(time.RFC3339), b.Active, b.Notes, b.ID)
 	return b, err
 }
 

@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS budgets (
     amount TEXT NOT NULL,
     currency TEXT NOT NULL,
     start_date TEXT NOT NULL,
-    end_date TEXT NOT NULL
+    end_date TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    notes TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS transactions (

@@ -630,3 +630,63 @@ func TestLedgerCheckAndReconciliation(t *testing.T) {
 		t.Fatalf("expected balance mismatch: %d %s", broken.Code, broken.Body.String())
 	}
 }
+
+func TestBudgetUsageReportAndValidation(t *testing.T) {
+	s, st := newTestServer(t)
+	h := s.Router()
+	src := createTestAccount(t, st, "wallet")
+	target := createTestAccount(t, st, "shop")
+
+	created := request(t, h, http.MethodPost, "/api/v1/budgets", `{"name":"groceries","amount":"100.00","currency":"CNY","start_date":"2026-03-01T00:00:00Z","end_date":"2026-03-31T23:59:59Z"}`)
+	if created.Code != 201 {
+		t.Fatalf("create budget: %d %s", created.Code, created.Body.String())
+	}
+	var budget domain.BudgetLimit
+	if err := json.Unmarshal(created.Body.Bytes(), &budget); err != nil {
+		t.Fatal(err)
+	}
+	if !budget.Active {
+		t.Fatalf("budget should default to active: %+v", budget)
+	}
+
+	tx := func(typ, amount, date string) {
+		body := `{"type":"` + typ + `","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"` + amount + `","currency":"CNY","date":"` + date + `","budget_id":"` + budget.ID + `"}`
+		if w := request(t, h, http.MethodPost, "/api/v1/transactions", body); w.Code != 201 {
+			t.Fatalf("create tx: %d %s", w.Code, w.Body.String())
+		}
+	}
+	tx("withdrawal", "60.00", "2026-03-05T00:00:00Z")
+	tx("withdrawal", "50.00", "2026-03-10T00:00:00Z")
+	tx("withdrawal", "99.00", "2026-02-28T00:00:00Z")
+	tx("deposit", "40.00", "2026-03-06T00:00:00Z")
+
+	got := request(t, h, http.MethodGet, "/api/v1/budgets/"+budget.ID, "")
+	if got.Code != 200 || !strings.Contains(got.Body.String(), `"spent":"110.00"`) || !strings.Contains(got.Body.String(), `"remaining":"-10.00"`) || !strings.Contains(got.Body.String(), `"over_budget":true`) {
+		t.Fatalf("budget usage: %d %s", got.Code, got.Body.String())
+	}
+	list := request(t, h, http.MethodGet, "/api/v1/budgets", "")
+	if list.Code != 200 || !strings.Contains(list.Body.String(), `"transaction_count":2`) {
+		t.Fatalf("budget list: %d %s", list.Code, list.Body.String())
+	}
+	report := request(t, h, http.MethodGet, "/api/v1/reports/budgets?date_from=2026-03-01&date_to=2026-03-05", "")
+	if report.Code != 200 || !strings.Contains(report.Body.String(), `"spent":"60.00"`) {
+		t.Fatalf("budget report: %d %s", report.Code, report.Body.String())
+	}
+	filtered := request(t, h, http.MethodGet, "/api/v1/transactions?budget_id="+budget.ID, "")
+	if filtered.Code != 200 || !strings.Contains(filtered.Body.String(), `"budget_id":"`+budget.ID+`"`) {
+		t.Fatalf("budget filter: %d %s", filtered.Code, filtered.Body.String())
+	}
+	bad := request(t, h, http.MethodPost, "/api/v1/budgets", `{"name":"bad","amount":"-1","currency":"CNY"}`)
+	if bad.Code != 400 {
+		t.Fatalf("negative budget amount: %d %s", bad.Code, bad.Body.String())
+	}
+	badDates := request(t, h, http.MethodPost, "/api/v1/budgets", `{"name":"bad","amount":"10","currency":"CNY","start_date":"2026-04-01T00:00:00Z","end_date":"2026-03-01T00:00:00Z"}`)
+	if badDates.Code != 400 {
+		t.Fatalf("inverted dates: %d %s", badDates.Code, badDates.Body.String())
+	}
+	// Partial update keeps active flag and dates.
+	off := request(t, h, http.MethodPut, "/api/v1/budgets/"+budget.ID, `{"active":false}`)
+	if off.Code != 200 || !strings.Contains(off.Body.String(), `"active":false`) || !strings.Contains(off.Body.String(), `"amount":"100.00"`) {
+		t.Fatalf("partial budget update: %d %s", off.Code, off.Body.String())
+	}
+}

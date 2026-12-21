@@ -22,8 +22,9 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 - ✅ Category CRUD
 - ✅ Tag CRUD and transaction tagging
 - ✅ Budget CRUD
-- 🟡 Budget limits per period, active flag and notes
-- ⬜ Budget spent / remaining / percentage report
+- ✅ Budget limits per period, active flag and notes
+- ✅ Budget spent / remaining / percentage report (`GET /reports/budgets`)
+- ✅ Category and tag detail endpoints
 - ⬜ Auto-budget and available budget
 
 ## 3. Double-entry consistency checks
