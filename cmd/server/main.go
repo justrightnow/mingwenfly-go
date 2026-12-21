@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -40,11 +41,16 @@ func main() {
 	root.Handle("/healthz", apiServer.Router())
 	root.Handle("/api/", apiServer.Router())
 	root.Handle("/openapi.json", docs.Handler())
-	if cfg.StaticDir != "" {
-		root.Handle("/", http.FileServer(http.Dir(cfg.StaticDir)))
-	} else {
-		root.Handle("/", http.FileServer(http.Dir(filepath.Join("web"))))
+	staticDir := cfg.StaticDir
+	if staticDir == "" {
+		built := filepath.Join("web", "dist")
+		if info, err := os.Stat(filepath.Join(built, "index.html")); err == nil && !info.IsDir() {
+			staticDir = built
+		} else {
+			staticDir = "web"
+		}
 	}
+	root.Handle("/", spaHandler(staticDir))
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -66,4 +72,23 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+}
+
+// spaHandler serves built frontend assets and falls back to index.html so
+// client-side routes such as /accounts work on a hard refresh.
+func spaHandler(dir string) http.Handler {
+	files := http.FileServer(http.Dir(dir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		clean := path.Clean("/" + r.URL.Path)
+		file := filepath.Join(dir, filepath.FromSlash(clean))
+		if info, err := os.Stat(file); err == nil && !info.IsDir() {
+			files.ServeHTTP(w, r)
+			return
+		}
+		if path.Ext(clean) != "" {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, filepath.Join(dir, "index.html"))
+	})
 }

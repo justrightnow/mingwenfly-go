@@ -1,34 +1,20 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>mingwenfly-go</title>
-  <style>
-    :root{font-family:system-ui,sans-serif;color:#172033;background:#f6f8fb}
-    body{margin:0;padding:48px;max-width:860px;margin:auto}
-    h1{font-size:40px;margin-bottom:8px}
-    .tag{display:inline-block;padding:6px 12px;border-radius:999px;background:#e8f1ff;color:#1f5eb5;font-size:14px}
-    code,pre{background:#eef2f7;border-radius:8px;padding:2px 6px}
-    pre{padding:16px;overflow:auto}
-    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:28px}
-    .card{background:#fff;border:1px solid #dfe6f0;border-radius:16px;padding:20px;box-shadow:0 8px 24px rgba(20,40,80,.06)}
-  </style>
-</head>
-<body>
-  <span class="tag">Milestone 2</span>
-  <h1>mingwenfly-go</h1>
-  <p>A lightweight Go rewrite of Firefly III concepts, with double-entry transactions, rules, recurrences, reports, authentication and webhooks.</p>
-  <div class="grid">
-    <div class="card"><h3>Health</h3><code>GET /healthz</code></div>
-    <div class="card"><h3>Accounts</h3><code>/api/v1/accounts</code></div>
-    <div class="card"><h3>Transactions</h3><code>/api/v1/transactions</code></div>
-    <div class="card"><h3>Summary</h3><code>/api/v1/reports/summary</code></div>
-    <div class="card"><h3>Rules</h3><code>/api/v1/rules</code></div>
-    <div class="card"><h3>Recurrences</h3><code>/api/v1/recurrences</code></div>
-  </div>
-  <h2>Quick start</h2>
-  <pre>curl http://localhost:8080/healthz
-curl http://localhost:8080/openapi.json</pre>
-</body>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#16211b" />
+    <title>Mingwen Ledger</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&family=Karla:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

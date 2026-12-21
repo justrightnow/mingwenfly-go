@@ -308,7 +308,9 @@ func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 		sourceDelta, targetDelta = tx.Amount.Amount.Neg(), tx.Amount.Amount
 	}
 	deletedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=?,updated_at=? WHERE id=?`, deletedAt, deletedAt, id); err != nil {
+	// A transaction group is one balanced movement made of two journal lines.
+	// Soft-delete the whole group and reverse balances once.
+	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=?,updated_at=? WHERE group_id=? AND deleted_at IS NULL`, deletedAt, deletedAt, tx.GroupID); err != nil {
 		return err
 	}
 	if err := s.UpdateBalance(ctx, tx.SourceID, sourceDelta); err != nil {
@@ -893,15 +895,16 @@ func (s *Store) RestoreTransaction(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=NULL,updated_at=? WHERE id=?`, time.Now().UTC().Format(time.RFC3339Nano), id); err != nil {
+	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=NULL,updated_at=? WHERE group_id=? AND deleted_at IS NOT NULL`, time.Now().UTC().Format(time.RFC3339Nano), tx.GroupID); err != nil {
 		return err
 	}
+	// Reapply the same balance deltas as transaction creation, once per group.
 	var sourceDelta, targetDelta decimal.Decimal
 	switch tx.Type {
 	case domain.TxWithdrawal, domain.TxTransfer:
 		sourceDelta, targetDelta = tx.Amount.Amount.Neg(), tx.Amount.Amount
 	case domain.TxDeposit, domain.TxOpening:
-		sourceDelta, targetDelta = tx.Amount.Amount.Neg(), tx.Amount.Amount
+		sourceDelta, targetDelta = tx.Amount.Amount, tx.Amount.Amount.Neg()
 	}
 	if err := s.UpdateBalance(ctx, tx.SourceID, sourceDelta); err != nil {
 		return err

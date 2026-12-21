@@ -1,0 +1,64 @@
+import { useCallback, useEffect, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { api, ApiError, UNAUTHORIZED_EVENT } from './api';
+import { Layout } from './components/Layout';
+import { LoginPage } from './pages/Login';
+import { AccountsPage } from './pages/Accounts';
+import { TransactionsPage } from './pages/Transactions';
+import { ReportsPage } from './pages/Reports';
+
+type AuthState = 'checking' | 'ready' | 'login';
+
+export default function App() {
+  const [authState, setAuthState] = useState<AuthState>('checking');
+
+  const probe = useCallback(async () => {
+    try {
+      await api.probe();
+      setAuthState('ready');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthState('login');
+      } else {
+        // Server unreachable or other error: let pages surface the message.
+        setAuthState('ready');
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void probe();
+  }, [probe]);
+
+  useEffect(() => {
+    const onUnauthorized = () => setAuthState('login');
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, []);
+
+  if (authState === 'checking') {
+    return (
+      <div className="splash">
+        <span className="splash__seal">明</span>
+        <p className="splash__text mono">OPENING LEDGER…</p>
+      </div>
+    );
+  }
+
+  if (authState === 'login') {
+    return <LoginPage onSuccess={() => setAuthState('ready')} />;
+  }
+
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<Layout onLogout={() => void probe()} />}>
+          <Route path="/accounts" element={<AccountsPage />} />
+          <Route path="/transactions" element={<TransactionsPage />} />
+          <Route path="/reports" element={<ReportsPage />} />
+          <Route path="*" element={<Navigate to="/accounts" replace />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
+}

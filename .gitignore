@@ -5,3 +5,5 @@ data/
 *.db
 *.out
 node_modules/
+web/dist/
+*.tsbuildinfo

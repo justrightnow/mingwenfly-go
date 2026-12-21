@@ -23,13 +23,32 @@ cp .env.example .env
 go run ./cmd/server
 ```
 
-The API listens on `:8080` by default. Health check:
+The API listens on `:8080` by default.
+
+## Web admin UI
+
+A React + TypeScript admin interface lives in `web/` and covers the three core
+areas: accounts, transactions, and reports.
+
+```bash
+# development: Vite dev server on :5173, proxies /api to :8080
+cd web && npm install && npm run dev
+
+# production: build static assets into web/dist, then run the Go server
+make web
+go run ./cmd/server
+```
+
+When `STATIC_DIR` is empty the server automatically serves `web/dist` if it
+exists, with SPA fallback for client-side routes such as `/accounts`.
+
+Health check:
 
 ```bash
 curl http://localhost:8080/healthz
 ```
 
-Open the welcome page at `http://localhost:8080/` or inspect the API document
+Open the admin UI at `http://localhost:8080/` or inspect the API document
 at `http://localhost:8080/openapi.json`.
 
 By default, local development runs without authentication. Set both

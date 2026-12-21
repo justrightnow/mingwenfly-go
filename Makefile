@@ -1,7 +1,13 @@
-.PHONY: build test run tidy docker docker-up docker-down backup restore
+.PHONY: build test run tidy docker docker-up docker-down backup restore web web-dev
 
-build:
+build: web
 	go build -o bin/mingwenfly ./cmd/server
+
+web:
+	cd web && npm ci && npm run build
+
+web-dev:
+	cd web && npm run dev
 
 test:
 	go test ./...
