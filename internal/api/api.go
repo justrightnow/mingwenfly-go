@@ -120,15 +120,19 @@ func (s *Server) Router() http.Handler {
 		r.Delete("/budgets/{id}", s.deleteBudget)
 		r.Post("/transactions", s.createTransaction)
 		r.Get("/transactions", s.listTransactions)
-		r.Get("/transactions/{id}", s.getTransaction)
-		r.Delete("/transactions/{id}", s.deleteTransaction)
 		r.Post("/transactions/import", s.importTransactions)
 		r.Get("/transactions/export", s.exportTransactions)
+		r.Get("/transactions/deleted", s.listDeletedTransactions)
+		r.Get("/transactions/{id}", s.getTransaction)
+		r.Delete("/transactions/{id}", s.deleteTransaction)
+		r.Post("/transactions/{id}/restore", s.restoreTransaction)
 		r.Post("/rules", s.createRule)
 		r.Get("/rules", s.listRules)
 		r.Put("/rules/{id}", s.updateRule)
 		r.Delete("/rules/{id}", s.deleteRule)
 		r.Post("/rules/test", s.testRule)
+		r.Post("/rule-groups", s.createRuleGroup)
+		r.Get("/rule-groups", s.listRuleGroups)
 		r.Post("/recurrences", s.createRecurrence)
 		r.Get("/recurrences", s.listRecurrences)
 		r.Put("/recurrences/{id}", s.updateRecurrence)
@@ -1000,6 +1004,47 @@ func (s *Server) deleteTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) restoreTransaction(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.RestoreTransaction(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) listDeletedTransactions(w http.ResponseWriter, r *http.Request) {
+	out, err := s.store.ListDeletedTransactions(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) createRuleGroup(w http.ResponseWriter, r *http.Request) {
+	var in domain.RuleGroup
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name is required"))
+		return
+	}
+	in.Active = true
+	out, err := s.store.CreateRuleGroup(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+func (s *Server) listRuleGroups(w http.ResponseWriter, r *http.Request) {
+	out, err := s.store.ListRuleGroups(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {

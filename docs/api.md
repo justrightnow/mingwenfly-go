@@ -11,11 +11,13 @@ Base path: `/api/v1`
 - `POST /tags`, `GET /tags`, `PUT /tags/{id}`, `DELETE /tags/{id}`
 - `POST /budgets`, `GET /budgets`, `PUT /budgets/{id}`, `DELETE /budgets/{id}`
 - `POST /transactions`, `GET /transactions` (filters: `account_id`, `type`, `category_id`, `tag_id`, `date_from`, `date_to`, `limit`)
-- `GET /transactions/{id}`, `DELETE /transactions/{id}` (reverses account balances)
+- `GET /transactions/{id}`, `DELETE /transactions/{id}` (soft delete; reverses account balances)
+- `GET /transactions/deleted`, `POST /transactions/{id}/restore`
 - `POST /accounts/{id}/balance` — signed manual balance adjustment
 - `POST /transactions/import` — import CSV rows; creates two balanced journal lines per row
 - `GET /transactions/export` — export journal lines as CSV
 - `POST /rules`, `GET /rules`, `PUT /rules/{id}`, `DELETE /rules/{id}`, `POST /rules/test`
+- `POST /rule-groups`, `GET /rule-groups`
 - `POST /recurrences`, `GET /recurrences`, `PUT /recurrences/{id}`, `DELETE /recurrences/{id}`, `POST /recurrences/{id}/run`
 - `POST /piggy-banks`, `GET /piggy-banks`, `POST /piggy-banks/{id}/deposit`, `POST /piggy-banks/{id}/withdraw`
 - `GET /audit-log`

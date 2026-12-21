@@ -532,3 +532,33 @@ func TestTokenListRevokeAndTOTPSetup(t *testing.T) {
 		t.Fatalf("totp setup: %s %v", setup.Body.String(), err)
 	}
 }
+
+func TestSoftDeleteRestoreAndRuleGroups(t *testing.T) {
+	s, st := newTestServer(t)
+	src := createTestAccount(t, st, "wallet")
+	target := createTestAccount(t, st, "market")
+	body := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"2.00","currency":"CNY"}`
+	created := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body)
+	var lines []domain.Transaction
+	if err := json.Unmarshal(created.Body.Bytes(), &lines); err != nil || len(lines) != 2 {
+		t.Fatalf("create: %s %v", created.Body.String(), err)
+	}
+	if w := request(t, s.Router(), http.MethodDelete, "/api/v1/transactions/"+lines[0].ID, ""); w.Code != 204 {
+		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	deleted := request(t, s.Router(), http.MethodGet, "/api/v1/transactions/deleted", "")
+	if !strings.Contains(deleted.Body.String(), lines[0].ID) {
+		t.Fatalf("deleted list: %s", deleted.Body.String())
+	}
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions/"+lines[0].ID+"/restore", ""); w.Code != 204 {
+		t.Fatalf("restore: %d %s", w.Code, w.Body.String())
+	}
+	group := request(t, s.Router(), http.MethodPost, "/api/v1/rule-groups", `{"name":"groceries","description":"market rules"}`)
+	if group.Code != 201 {
+		t.Fatalf("rule group: %d %s", group.Code, group.Body.String())
+	}
+	groups := request(t, s.Router(), http.MethodGet, "/api/v1/rule-groups", "")
+	if !strings.Contains(groups.Body.String(), "groceries") {
+		t.Fatalf("rule groups: %s", groups.Body.String())
+	}
+}

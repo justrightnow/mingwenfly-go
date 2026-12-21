@@ -47,12 +47,14 @@ CREATE TABLE IF NOT EXISTS transactions (
     cleared INTEGER NOT NULL DEFAULT 0,
     recurrence_id TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT
+    updated_at TEXT,
+    deleted_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_transactions_group ON transactions(group_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(tx_date);
 CREATE INDEX IF NOT EXISTS idx_transactions_external_id ON transactions(external_id);
+CREATE INDEX IF NOT EXISTS idx_transactions_deleted ON transactions(deleted_at);
 CREATE INDEX IF NOT EXISTS idx_transactions_piggy_bank ON transactions(piggy_bank_id);
 
 CREATE TABLE IF NOT EXISTS piggy_banks (
@@ -153,3 +155,11 @@ CREATE TABLE IF NOT EXISTS attachments (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_object ON attachments(object_type, object_id);
+
+
+CREATE TABLE IF NOT EXISTS rule_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1
+);

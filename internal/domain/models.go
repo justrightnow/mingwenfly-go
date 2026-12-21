@@ -184,3 +184,11 @@ type APIToken struct {
 	Revoked   bool      `json:"revoked"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+// RuleGroup is a named collection of rules evaluated together.
+type RuleGroup struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Active      bool   `json:"active"`
+}
