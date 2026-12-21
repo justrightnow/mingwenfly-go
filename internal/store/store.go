@@ -231,10 +231,12 @@ func (s *Store) CreateTransactions(ctx context.Context, txs []domain.Transaction
 	}
 	for _, tx := range txs {
 		if err := s.exec(ctx, `INSERT INTO transactions
-            (id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+            (id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			tx.ID, tx.GroupID, string(tx.Type), tx.SourceID, tx.TargetID, tx.Amount.String(), tx.Amount.Currency,
-			tx.Description, tx.Date.Format(time.RFC3339), nullString(tx.CategoryID), nullString(tx.BudgetID), tx.CreatedAt.Format(time.RFC3339Nano)); err != nil {
+			tx.Description, tx.Date.Format(time.RFC3339), nullString(tx.CategoryID), nullString(tx.BudgetID),
+			nullString(tx.ExternalID), tx.Notes, nullString(tx.PiggyBankID), tx.Cleared, nullString(tx.RecurrenceID),
+			tx.CreatedAt.Format(time.RFC3339Nano), nullString(tx.UpdatedAt.Format(time.RFC3339Nano))); err != nil {
 			return err
 		}
 		for _, tagID := range tx.TagIDs {
@@ -249,9 +251,11 @@ func (s *Store) CreateTransactions(ctx context.Context, txs []domain.Transaction
 func (s *Store) GetTransaction(ctx context.Context, id string) (domain.Transaction, error) {
 	var tx domain.Transaction
 	var typ, amount, currency, date, created string
-	var category, budget sql.NullString
-	err := s.queryRow(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,created_at FROM transactions WHERE id=?`, id).
-		Scan(&tx.ID, &tx.GroupID, &typ, &tx.SourceID, &tx.TargetID, &amount, &currency, &tx.Description, &date, &category, &budget, &created)
+	var category, budget, externalID, piggyBankID, recurrenceID, updated sql.NullString
+	var notes string
+	var cleared int
+	err := s.queryRow(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at FROM transactions WHERE id=?`, id).
+		Scan(&tx.ID, &tx.GroupID, &typ, &tx.SourceID, &tx.TargetID, &amount, &currency, &tx.Description, &date, &category, &budget, &externalID, &notes, &piggyBankID, &cleared, &recurrenceID, &created, &updated)
 	if err != nil {
 		return domain.Transaction{}, err
 	}
@@ -264,6 +268,14 @@ func (s *Store) GetTransaction(ctx context.Context, id string) (domain.Transacti
 	tx.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
 	tx.CategoryID = category.String
 	tx.BudgetID = budget.String
+	tx.ExternalID = externalID.String
+	tx.Notes = notes
+	tx.PiggyBankID = piggyBankID.String
+	tx.Cleared = cleared != 0
+	tx.RecurrenceID = recurrenceID.String
+	if updated.Valid {
+		tx.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated.String)
+	}
 	tagRows, err := s.query(ctx, `SELECT tag_id FROM transaction_tags WHERE transaction_id=?`, id)
 	if err != nil {
 		return domain.Transaction{}, err
@@ -304,7 +316,7 @@ func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 }
 
 func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {
-	rows, err := s.query(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,created_at FROM transactions ORDER BY tx_date DESC, created_at DESC`)
+	rows, err := s.query(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at FROM transactions ORDER BY tx_date DESC, created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -312,12 +324,14 @@ func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, err
 	// :memory: SQLite is configured with a single connection.
 	type txRow struct {
 		id, groupID, typ, sourceID, targetID, amount, currency, description, date, created string
-		category, budget                                                                   sql.NullString
+		category, budget, externalID, piggyBankID, recurrenceID, updated                   sql.NullString
+		notes                                                                              string
+		cleared                                                                            int
 	}
 	var raw []txRow
 	for rows.Next() {
 		var r txRow
-		if err := rows.Scan(&r.id, &r.groupID, &r.typ, &r.sourceID, &r.targetID, &r.amount, &r.currency, &r.description, &r.date, &r.category, &r.budget, &r.created); err != nil {
+		if err := rows.Scan(&r.id, &r.groupID, &r.typ, &r.sourceID, &r.targetID, &r.amount, &r.currency, &r.description, &r.date, &r.category, &r.budget, &r.externalID, &r.notes, &r.piggyBankID, &r.cleared, &r.recurrenceID, &r.created, &r.updated); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -341,6 +355,14 @@ func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, err
 		tx.CreatedAt, _ = time.Parse(time.RFC3339Nano, r.created)
 		tx.CategoryID = r.category.String
 		tx.BudgetID = r.budget.String
+		tx.ExternalID = r.externalID.String
+		tx.Notes = r.notes
+		tx.PiggyBankID = r.piggyBankID.String
+		tx.Cleared = r.cleared != 0
+		tx.RecurrenceID = r.recurrenceID.String
+		if r.updated.Valid {
+			tx.UpdatedAt, _ = time.Parse(time.RFC3339Nano, r.updated.String)
+		}
 		tagRows, err := s.query(ctx, `SELECT tag_id FROM transaction_tags WHERE transaction_id=?`, tx.ID)
 		if err != nil {
 			return nil, err
@@ -414,6 +436,107 @@ func (s *Store) UserByTokenHash(ctx context.Context, tokenHash string) (string, 
 	var userID, role string
 	err := s.queryRow(ctx, `SELECT u.id,u.role FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=?`, tokenHash).Scan(&userID, &role)
 	return userID, role, err
+}
+
+func (s *Store) CreatePiggyBank(ctx context.Context, in domain.PiggyBank) (domain.PiggyBank, error) {
+	if in.ID == "" {
+		in.ID = uuid.NewString()
+	}
+	if in.CurrentAmount == "" {
+		in.CurrentAmount = "0"
+	}
+	if _, err := decimal.NewFromString(in.CurrentAmount); err != nil {
+		return domain.PiggyBank{}, fmt.Errorf("invalid current amount: %w", err)
+	}
+	date := func(t time.Time) any {
+		if t.IsZero() {
+			return nil
+		}
+		return t.Format(time.RFC3339)
+	}
+	err := s.exec(ctx, `INSERT INTO piggy_banks(id,name,account_id,target_amount,currency,current_amount,start_date,target_date,notes,active) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		in.ID, in.Name, in.AccountID, nullString(in.TargetAmount), in.Currency, in.CurrentAmount,
+		date(in.StartDate), date(in.TargetDate), in.Notes, in.Active)
+	return in, err
+}
+
+func (s *Store) ListPiggyBanks(ctx context.Context) ([]domain.PiggyBank, error) {
+	rows, err := s.query(ctx, `SELECT id,name,account_id,target_amount,currency,current_amount,start_date,target_date,notes,active FROM piggy_banks ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.PiggyBank
+	for rows.Next() {
+		var b domain.PiggyBank
+		var target, start, targetDate sql.NullString
+		var active int
+		if err := rows.Scan(&b.ID, &b.Name, &b.AccountID, &target, &b.Currency, &b.CurrentAmount, &start, &targetDate, &b.Notes, &active); err != nil {
+			return nil, err
+		}
+		b.TargetAmount = target.String
+		if start.Valid {
+			b.StartDate, _ = time.Parse(time.RFC3339, start.String)
+		}
+		if targetDate.Valid {
+			b.TargetDate, _ = time.Parse(time.RFC3339, targetDate.String)
+		}
+		b.Active = active != 0
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpdatePiggyBankAmount(ctx context.Context, id string, delta decimal.Decimal) (domain.PiggyBank, error) {
+	items, err := s.ListPiggyBanks(ctx)
+	if err != nil {
+		return domain.PiggyBank{}, err
+	}
+	for _, b := range items {
+		if b.ID != id {
+			continue
+		}
+		current, err := decimal.NewFromString(b.CurrentAmount)
+		if err != nil {
+			return domain.PiggyBank{}, err
+		}
+		next := current.Add(delta)
+		if next.LessThan(decimal.Zero) {
+			return domain.PiggyBank{}, errors.New("piggy bank cannot have a negative balance")
+		}
+		b.CurrentAmount = next.StringFixed(2)
+		if err := s.exec(ctx, `UPDATE piggy_banks SET current_amount=? WHERE id=?`, b.CurrentAmount, id); err != nil {
+			return domain.PiggyBank{}, err
+		}
+		return b, nil
+	}
+	return domain.PiggyBank{}, errors.New("piggy bank not found")
+}
+
+func (s *Store) CreateAuditEntry(ctx context.Context, actor, action, objectType, objectID, metadata string) error {
+	return s.exec(ctx, `INSERT INTO audit_log(id,action,object_type,object_id,actor,metadata,created_at) VALUES (?,?,?,?,?,?,?)`,
+		uuid.NewString(), action, objectType, objectID, nullString(actor), nullString(metadata), time.Now().UTC().Format(time.RFC3339Nano))
+}
+
+func (s *Store) ListAuditEntries(ctx context.Context) ([]domain.AuditEntry, error) {
+	rows, err := s.query(ctx, `SELECT id,action,object_type,object_id,actor,metadata,created_at FROM audit_log ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.AuditEntry
+	for rows.Next() {
+		var e domain.AuditEntry
+		var actor, metadata sql.NullString
+		var created string
+		if err := rows.Scan(&e.ID, &e.Action, &e.ObjectType, &e.ObjectID, &actor, &metadata, &created); err != nil {
+			return nil, err
+		}
+		e.Actor, e.Metadata = actor.String, metadata.String
+		e.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) CreateRule(ctx context.Context, r domain.Rule) (domain.Rule, error) {

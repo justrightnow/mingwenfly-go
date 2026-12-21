@@ -16,6 +16,8 @@ Base path: `/api/v1`
 - `GET /transactions/export` — export journal lines as CSV
 - `POST /rules`, `GET /rules`, `POST /rules/test`
 - `POST /recurrences`, `GET /recurrences`, `POST /recurrences/{id}/run`
+- `POST /piggy-banks`, `GET /piggy-banks`, `POST /piggy-banks/{id}/deposit`, `POST /piggy-banks/{id}/withdraw`
+- `GET /audit-log`
 - `GET /reports/summary`
 - `GET /reports/categories` — income and expense totals by category
 - `GET /reports/monthly` — income and expense totals by month
@@ -33,3 +35,7 @@ creation emits `transaction.created`; recurrence execution emits
 `recurrence.executed`.
 
 A generated OpenAPI 3 document is available at `/openapi.json`.
+
+Transaction requests accept `external_id`, `notes`, `piggy_bank_id`, `cleared`,
+and `recurrence_id`, which preserve Firefly III-compatible metadata including
+Pocketmoney import identifiers.

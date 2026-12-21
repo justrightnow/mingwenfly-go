@@ -110,16 +110,47 @@ type Recurrence struct {
 
 // Transaction is one balanced journal line. A group of two lines forms a complete movement.
 type Transaction struct {
-	ID          string          `json:"id"`
-	GroupID     string          `json:"group_id"`
-	Type        TransactionType `json:"type"`
-	SourceID    string          `json:"source_id"`
-	TargetID    string          `json:"target_id"`
-	Amount      Money           `json:"amount"`
-	Description string          `json:"description"`
-	Date        time.Time       `json:"date"`
-	CategoryID  string          `json:"category_id,omitempty"`
-	TagIDs      []string        `json:"tag_ids,omitempty"`
-	BudgetID    string          `json:"budget_id,omitempty"`
-	CreatedAt   time.Time       `json:"created_at"`
+	ID           string          `json:"id"`
+	GroupID      string          `json:"group_id"`
+	Type         TransactionType `json:"type"`
+	SourceID     string          `json:"source_id"`
+	TargetID     string          `json:"target_id"`
+	Amount       Money           `json:"amount"`
+	Description  string          `json:"description"`
+	Date         time.Time       `json:"date"`
+	CategoryID   string          `json:"category_id,omitempty"`
+	TagIDs       []string        `json:"tag_ids,omitempty"`
+	BudgetID     string          `json:"budget_id,omitempty"`
+	ExternalID   string          `json:"external_id,omitempty"`
+	Notes        string          `json:"notes,omitempty"`
+	PiggyBankID  string          `json:"piggy_bank_id,omitempty"`
+	Cleared      bool            `json:"cleared"`
+	RecurrenceID string          `json:"recurrence_id,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at,omitempty"`
+}
+
+// PiggyBank tracks money set aside towards a named goal.
+type PiggyBank struct {
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	AccountID     string    `json:"account_id"`
+	TargetAmount  string    `json:"target_amount,omitempty"`
+	Currency      string    `json:"currency"`
+	CurrentAmount string    `json:"current_amount"`
+	StartDate     time.Time `json:"start_date,omitempty"`
+	TargetDate    time.Time `json:"target_date,omitempty"`
+	Notes         string    `json:"notes,omitempty"`
+	Active        bool      `json:"active"`
+}
+
+// AuditEntry records a user-visible change to a finance object.
+type AuditEntry struct {
+	ID         string    `json:"id"`
+	Action     string    `json:"action"`
+	ObjectType string    `json:"object_type"`
+	ObjectID   string    `json:"object_id"`
+	Actor      string    `json:"actor,omitempty"`
+	Metadata   string    `json:"metadata,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
 }

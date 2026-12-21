@@ -73,6 +73,11 @@ func (s *Server) Router() http.Handler {
 		r.Post("/accounts", s.createAccount)
 		r.Get("/accounts", s.listAccounts)
 		r.Post("/accounts/{id}/balance", s.adjustBalance)
+		r.Get("/audit-log", s.listAuditLog)
+		r.Post("/piggy-banks", s.createPiggyBank)
+		r.Get("/piggy-banks", s.listPiggyBanks)
+		r.Post("/piggy-banks/{id}/deposit", s.piggyBankDeposit)
+		r.Post("/piggy-banks/{id}/withdraw", s.piggyBankWithdraw)
 		r.Delete("/accounts/{id}", s.deleteAccount)
 		r.Post("/categories", s.createCategory)
 		r.Get("/categories", s.listCategories)
@@ -318,16 +323,21 @@ func (s *Server) listBudgets(w http.ResponseWriter, r *http.Request) {
 }
 
 type createTransactionRequest struct {
-	Type        domain.TransactionType `json:"type"`
-	SourceID    string                 `json:"source_id"`
-	TargetID    string                 `json:"target_id"`
-	Amount      string                 `json:"amount"`
-	Currency    string                 `json:"currency"`
-	Description string                 `json:"description"`
-	Date        string                 `json:"date"`
-	CategoryID  string                 `json:"category_id"`
-	BudgetID    string                 `json:"budget_id"`
-	TagIDs      []string               `json:"tag_ids"`
+	Type         domain.TransactionType `json:"type"`
+	SourceID     string                 `json:"source_id"`
+	TargetID     string                 `json:"target_id"`
+	Amount       string                 `json:"amount"`
+	Currency     string                 `json:"currency"`
+	Description  string                 `json:"description"`
+	Date         string                 `json:"date"`
+	CategoryID   string                 `json:"category_id"`
+	BudgetID     string                 `json:"budget_id"`
+	TagIDs       []string               `json:"tag_ids"`
+	ExternalID   string                 `json:"external_id"`
+	Notes        string                 `json:"notes"`
+	PiggyBankID  string                 `json:"piggy_bank_id"`
+	Cleared      bool                   `json:"cleared"`
+	RecurrenceID string                 `json:"recurrence_id"`
 }
 
 type transactionInput struct {
@@ -382,7 +392,8 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 	left := domain.Transaction{
 		ID: uuid.NewString(), GroupID: groupID, Type: in.Type, SourceID: in.SourceID, TargetID: in.TargetID,
 		Amount: money, Description: in.Description, Date: date, CategoryID: in.CategoryID,
-		BudgetID: in.BudgetID, TagIDs: in.TagIDs, CreatedAt: now,
+		BudgetID: in.BudgetID, TagIDs: in.TagIDs, ExternalID: in.ExternalID, Notes: in.Notes,
+		PiggyBankID: in.PiggyBankID, Cleared: in.Cleared, RecurrenceID: in.RecurrenceID, CreatedAt: now,
 	}
 	ruleList, _ := s.store.ListRules(ctx)
 	left = rules.Apply(left, ruleList)
@@ -429,7 +440,80 @@ func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
 		"target_id": in.TargetID,
 		"amount":    in.Amount,
 	})
+	actor := s.actor(r)
+	_ = s.store.CreateAuditEntry(r.Context(), actor, "transaction.created", "transaction_group", result.GroupID, in.Description)
 	writeJSON(w, status, result.Transactions)
+}
+
+func (s *Server) listAuditLog(w http.ResponseWriter, r *http.Request) {
+	entries, err := s.store.ListAuditEntries(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entries)
+}
+
+func (s *Server) createPiggyBank(w http.ResponseWriter, r *http.Request) {
+	var in domain.PiggyBank
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.AccountID == "" || in.Currency == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name, account_id and currency are required"))
+		return
+	}
+	if in.TargetAmount != "" {
+		if _, err := decimal.NewFromString(in.TargetAmount); err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid target_amount: %w", err))
+			return
+		}
+	}
+	in.Active = true
+	out, err := s.store.CreatePiggyBank(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+func (s *Server) listPiggyBanks(w http.ResponseWriter, r *http.Request) {
+	out, err := s.store.ListPiggyBanks(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) piggyBankDeposit(w http.ResponseWriter, r *http.Request) {
+	s.piggyBankMove(w, r, true)
+}
+func (s *Server) piggyBankWithdraw(w http.ResponseWriter, r *http.Request) {
+	s.piggyBankMove(w, r, false)
+}
+
+func (s *Server) piggyBankMove(w http.ResponseWriter, r *http.Request, deposit bool) {
+	id := chi.URLParam(r, "id")
+	var in struct {
+		Amount string `json:"amount"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	delta, err := decimal.NewFromString(in.Amount)
+	if err != nil || delta.LessThanOrEqual(decimal.Zero) {
+		writeErr(w, http.StatusBadRequest, errors.New("amount must be a positive decimal"))
+		return
+	}
+	if !deposit {
+		delta = delta.Neg()
+	}
+	out, err := s.store.UpdatePiggyBankAmount(r.Context(), id, delta)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) adjustBalance(w http.ResponseWriter, r *http.Request) {
@@ -759,7 +843,15 @@ func (s *Server) runRecurrence(w http.ResponseWriter, r *http.Request) {
 		"group_id":      result.GroupID,
 		"next_date":     next.Format(time.RFC3339),
 	})
+	_ = s.store.CreateAuditEntry(r.Context(), s.actor(r), "recurrence.executed", "recurrence", id, next.Format(time.RFC3339))
 	writeJSON(w, http.StatusOK, map[string]any{"created": true, "next_date": next, "transactions": result.Transactions})
+}
+
+func (s *Server) actor(r *http.Request) string {
+	if p, ok := auth.FromContext(r.Context()); ok {
+		return p.ID
+	}
+	return ""
 }
 
 func readBodyLimited(r *http.Request, limit int64) ([]byte, error) {

@@ -274,3 +274,59 @@ func TestSummaryEndpointReportsNetWorth(t *testing.T) {
 		t.Fatalf("summary: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestTransactionMetadataPersistence(t *testing.T) {
+	s, st := newTestServer(t)
+	src := createTestAccount(t, st, "bank")
+	target := createTestAccount(t, st, "market")
+	body := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"3.21","currency":"CNY","description":"shop","external_id":"pocketmoney-42","notes":"pocket money","piggy_bank_id":"pb-1","cleared":true}`
+	created := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body)
+	if created.Code != 201 {
+		t.Fatalf("create: %d %s", created.Code, created.Body.String())
+	}
+	var lines []domain.Transaction
+	if err := json.Unmarshal(created.Body.Bytes(), &lines); err != nil || len(lines) != 2 {
+		t.Fatalf("decode: %s %v", created.Body.String(), err)
+	}
+	got := request(t, s.Router(), http.MethodGet, "/api/v1/transactions/"+lines[0].ID, "")
+	if got.Code != 200 {
+		t.Fatalf("get: %d %s", got.Code, got.Body.String())
+	}
+	var tx domain.Transaction
+	if err := json.Unmarshal(got.Body.Bytes(), &tx); err != nil {
+		t.Fatal(err)
+	}
+	if tx.ExternalID != "pocketmoney-42" || tx.Notes != "pocket money" || tx.PiggyBankID != "pb-1" || !tx.Cleared {
+		t.Fatalf("metadata not persisted: %+v", tx)
+	}
+}
+
+func TestPiggyBankAndAuditLog(t *testing.T) {
+	s, st := newTestServer(t)
+	account := createTestAccount(t, st, "savings")
+	created := request(t, s.Router(), http.MethodPost, "/api/v1/piggy-banks", `{"name":"new laptop","account_id":"`+account.ID+`","currency":"CNY","target_amount":"5000.00"}`)
+	if created.Code != 201 {
+		t.Fatalf("create piggy bank: %d %s", created.Code, created.Body.String())
+	}
+	var bank domain.PiggyBank
+	if err := json.Unmarshal(created.Body.Bytes(), &bank); err != nil {
+		t.Fatal(err)
+	}
+	deposited := request(t, s.Router(), http.MethodPost, "/api/v1/piggy-banks/"+bank.ID+"/deposit", `{"amount":"120.50"}`)
+	if deposited.Code != 200 || !strings.Contains(deposited.Body.String(), `"current_amount":"120.50"`) {
+		t.Fatalf("deposit: %d %s", deposited.Code, deposited.Body.String())
+	}
+	withdrawn := request(t, s.Router(), http.MethodPost, "/api/v1/piggy-banks/"+bank.ID+"/withdraw", `{"amount":"20.50"}`)
+	if withdrawn.Code != 200 || !strings.Contains(withdrawn.Body.String(), `"current_amount":"100.00"`) {
+		t.Fatalf("withdraw: %d %s", withdrawn.Code, withdrawn.Body.String())
+	}
+	src := createTestAccount(t, st, "wallet")
+	txBody := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + account.ID + `","amount":"9.00","currency":"CNY","description":"coffee"}`
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", txBody); w.Code != 201 {
+		t.Fatalf("create transaction: %d %s", w.Code, w.Body.String())
+	}
+	audit := request(t, s.Router(), http.MethodGet, "/api/v1/audit-log", "")
+	if audit.Code != 200 || !strings.Contains(audit.Body.String(), "transaction.created") {
+		t.Fatalf("audit log: %d %s", audit.Code, audit.Body.String())
+	}
+}
