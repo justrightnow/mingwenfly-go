@@ -35,7 +35,7 @@ func TestCheckValidLedger(t *testing.T) {
 		account("wallet", "asset", "100.00", "80.00"),
 		account("shop", "expense", "0.00", "20.00"),
 	}
-	txs := append(pair("g1", "withdrawal", "wallet", "shop", "20.00"))
+	txs := pair("g1", "withdrawal", "wallet", "shop", "20.00")
 	res := Check(accounts, txs)
 	if !res.OK {
 		t.Fatalf("expected valid ledger, got issues: %+v", res.Issues)
