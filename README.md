@@ -4,7 +4,7 @@
 
 A lightweight, self-hosted personal finance manager rewritten in Go. Inspired by Firefly III, designed for simple deployment and an API-first architecture.
 
-> Status: early-stage rewrite. The current milestone implements accounts, transactions, transfers, balances, categories, tags, budgets, CSV import/export, rules, recurrences, piggy banks, an audit log, authentication, webhooks, and SQLite storage. PostgreSQL is experimental for list-heavy endpoints.
+> Status: early-stage rewrite. The current milestone implements accounts, transactions, transfers, balances, categories, tags, budgets, CSV import/export, rules, recurrences, piggy banks, an audit log, authentication, webhooks, and SQLite storage. PostgreSQL is supported through the same SQL store layer.
 
 ## Goals
 

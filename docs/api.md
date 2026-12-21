@@ -54,3 +54,8 @@ Pocketmoney import identifiers.
 
 `GET /reports/summary?currency=USD` converts totals using the closest earlier
 exchange rate from `exchange_rates`.
+
+## Storage
+
+Both SQLite and PostgreSQL use the same SQL store implementation. PostgreSQL
+DSNs are standard `pgx` URLs, for example `postgres://user:pass@host:5432/mingwenfly?sslmode=disable`.

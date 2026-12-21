@@ -8,10 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/shopspring/decimal"
 	_ "modernc.org/sqlite"
 
@@ -21,10 +22,12 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed schema_postgres.sql
+var pgSchema string
+
 // Store persists finance data.
 type Store struct {
 	db          *sql.DB
-	pool        *pgxpool.Pool
 	pg          bool
 	hasUsers    bool
 	requireAuth bool
@@ -50,14 +53,14 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		st.hasUsers = st.hasAnyUser(ctx)
 		return st, nil
 	case "postgres":
-		pool, err := pgxpool.New(ctx, dsn)
+		db, err := sql.Open("pgx", dsn)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := pool.Exec(ctx, schema); err != nil {
+		if _, err := db.ExecContext(ctx, pgSchema); err != nil {
 			return nil, fmt.Errorf("init postgres schema: %w", err)
 		}
-		st := &Store{pool: pool, pg: true}
+		st := &Store{db: db, pg: true}
 		st.hasUsers = st.hasAnyUser(ctx)
 		return st, nil
 	default:
@@ -69,18 +72,19 @@ func (s *Store) Close() {
 	if s.db != nil {
 		_ = s.db.Close()
 	}
-	if s.pool != nil {
-		s.pool.Close()
-	}
 }
 
 func (s *Store) exec(ctx context.Context, query string, args ...any) error {
-	if s.pg {
-		_, err := s.pool.Exec(ctx, query, args...)
-		return err
-	}
+	query = s.bind(query)
 	_, err := s.db.ExecContext(ctx, query, args...)
 	return err
+}
+
+func (s *Store) bind(query string) string {
+	if !s.pg {
+		return query
+	}
+	return strings.ReplaceAll(query, "?", "$")
 }
 
 func (s *Store) CreateAccount(ctx context.Context, in domain.Account) (domain.Account, error) {
@@ -240,7 +244,7 @@ func (s *Store) CreateTransactions(ctx context.Context, txs []domain.Transaction
 			return err
 		}
 		for _, tagID := range tx.TagIDs {
-			if err := s.exec(ctx, `INSERT OR IGNORE INTO transaction_tags(transaction_id,tag_id) VALUES (?,?)`, tx.ID, tagID); err != nil {
+			if err := s.exec(ctx, `INSERT INTO transaction_tags(transaction_id,tag_id) VALUES (?,?) ON CONFLICT DO NOTHING`, tx.ID, tagID); err != nil {
 				return err
 			}
 		}
@@ -449,9 +453,6 @@ func (s *Store) AuthRequired() bool { return s.requireAuth }
 
 func (s *Store) hasAnyUser(ctx context.Context) bool {
 	var id string
-	if s.pg {
-		return s.pool.QueryRow(ctx, `SELECT id FROM users LIMIT 1`).Scan(&id) == nil
-	}
 	return s.db.QueryRowContext(ctx, `SELECT id FROM users LIMIT 1`).Scan(&id) == nil
 }
 
@@ -685,14 +686,11 @@ func (s *Store) UpdateRecurrenceNextDate(ctx context.Context, id string, next ti
 }
 
 func (s *Store) query(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
-	if s.pg {
-		return nil, errors.New("use queryRow/exec for postgres in this milestone")
-	}
-	return s.db.QueryContext(ctx, q, args...)
+	return s.db.QueryContext(ctx, s.bind(q), args...)
 }
 
 func (s *Store) queryRow(ctx context.Context, q string, args ...any) *sql.Row {
-	return s.db.QueryRowContext(ctx, q, args...)
+	return s.db.QueryRowContext(ctx, s.bind(q), args...)
 }
 
 func nullString(s string) any {
