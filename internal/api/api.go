@@ -46,6 +46,9 @@ func (s *Server) WithWebhook(w *notify.Webhook) *Server {
 
 // WithBootstrapAuth enables bearer-token authentication. With email/password
 // configured, those credentials are accepted as a temporary bootstrap token.
+//
+// Deprecated: prefer registering a user via /api/v1/auth/register and using
+// /api/v1/auth/login. The bootstrap token remains available until v1.0.
 func (s *Server) WithBootstrapAuth(email, password string) *Server {
 	s.bootstrapEmail = email
 	s.bootstrapPassword = password

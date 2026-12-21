@@ -55,9 +55,10 @@ Open the admin UI at `http://localhost:8080/` or inspect the API document
 at `http://localhost:8080/openapi.json`.
 
 By default, local development runs without authentication. Set both
-`BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` to require a bearer token. During
-bootstrap, send `Authorization: Bearer email:password`; register a user and
-call `POST /api/v1/auth/login` to obtain a long-lived token.
+`BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` to require a bearer token. Sending
+`Authorization: Bearer email:password` is deprecated and will be removed in
+v1.0; register a user and call `POST /api/v1/auth/login` to obtain a long-lived
+token instead.
 
 Create an asset account:
 
@@ -82,11 +83,14 @@ curl http://localhost:8080/api/v1/accounts
 | `DB_DSN` | `data/mingwenfly.db` | SQLite path or PostgreSQL DSN |
 | `CORS_ORIGIN` | `*` | Allowed browser origin |
 | `STATIC_DIR` | empty | Optional directory containing built frontend files |
-| `BOOTSTRAP_EMAIL` | empty | Bootstrap administrator email |
-| `BOOTSTRAP_PASSWORD` | empty | Bootstrap administrator password |
-| `WEBHOOK_URL` | empty | Optional webhook endpoint for transaction and recurrence events |
-| `WEBHOOK_SECRET` | empty | Value sent in `X-Webhook-Secret` header |
+| `BOOTSTRAP_EMAIL` | empty | Bootstrap administrator email (also enables auth; legacy token deprecated) |
+| `BOOTSTRAP_PASSWORD` | empty | Bootstrap administrator password (legacy token deprecated) |
+| `WEBHOOK_URL` | empty | Deprecated legacy webhook endpoint (use database webhooks) |
+| `WEBHOOK_SECRET` | empty | Deprecated legacy `X-Webhook-Secret` value |
 | `UPLOAD_DIR` | `data/uploads` | Attachment storage directory |
+
+Deprecated configuration, legacy API fields and their v1.0 removal plan are
+documented in [`docs/deprecations.md`](docs/deprecations.md).
 
 ## Releases
 

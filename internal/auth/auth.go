@@ -29,8 +29,9 @@ type Store interface {
 	UserByTokenHash(ctx context.Context, tokenHash string) (id, role string, err error)
 }
 
-// Middleware authenticates Bearer tokens. Bootstrap environment variables are
-// accepted until the UI user setup is available.
+// Middleware authenticates Bearer tokens. The legacy email:password bootstrap
+// token is still accepted when configured, but is deprecated and scheduled for
+// removal in v1.0; new clients should use /auth/register and /auth/login.
 func Middleware(st Store, bootstrapEmail, bootstrapPassword string, bootstrapAllowed bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

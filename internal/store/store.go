@@ -178,6 +178,12 @@ func (s *Store) migrate(ctx context.Context) error {
 			return err
 		}
 	}
+	// Legacy n_days recurrences stored interval_days and repeat_every as two
+	// multiplicative factors. Fold them into repeat_every once; new writes
+	// keep interval_days mirrored to repeat_every so this update is a no-op.
+	if _, err := s.db.ExecContext(ctx, `UPDATE recurrences SET repeat_every = interval_days * repeat_every, interval_days = interval_days * repeat_every WHERE repeat_type='n_days' AND interval_days > 0 AND repeat_every > 0 AND interval_days <> repeat_every`); err != nil {
+		return err
+	}
 	indexes := []string{
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_owner_name ON categories(owner_id, name)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_owner_name ON tags(owner_id, name)`,

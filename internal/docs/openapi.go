@@ -10,8 +10,9 @@ func Handler() http.Handler {
 	spec := map[string]any{
 		"openapi": "3.0.3",
 		"info": map[string]any{
-			"title":   "mingwenfly-go API",
-			"version": "0.2.0",
+			"title":       "mingwenfly-go API",
+			"version":     "0.2.0",
+			"description": "Bootstrap email:password bearer tokens and WEBHOOK_URL are deprecated and will be removed in v1.0; see docs/deprecations.md.",
 		},
 		"servers": []any{map[string]any{"url": "/"}},
 		"components": map[string]any{
@@ -57,7 +58,7 @@ func Handler() http.Handler {
 			},
 			"/api/v1/rules": map[string]any{
 				"get":  operation("ListRules", "List transaction rules", "array"),
-				"post": operation("CreateRule", "Create a transaction rule", "object"),
+				"post": operation("CreateRule", "Create a transaction rule (prefer triggers/actions; legacy single-trigger fields are deprecated)", "object"),
 			},
 			"/api/v1/rules/run": map[string]any{
 				"post": operation("RunRules", "Apply rules to existing transactions (supports dry_run)", "object"),
@@ -81,14 +82,14 @@ func Handler() http.Handler {
 			},
 			"/api/v1/recurrences": map[string]any{
 				"get":  operation("ListRecurrences", "List recurring templates", "array"),
-				"post": operation("CreateRecurrence", "Create a recurring template (repeat_type, repeat_every, repeat_until, remaining_repetitions)", "object"),
+				"post": operation("CreateRecurrence", "Create a recurring template (prefer repeat_type/repeat_every; interval_days is deprecated)", "object"),
 			},
 			"/api/v1/recurrences/run-due": map[string]any{
 				"post": operation("RunDueRecurrences", "Execute all recurrences due on or before as_of", "object"),
 			},
 			"/api/v1/recurrences/{id}": map[string]any{
 				"get":    operation("GetRecurrence", "Get a recurring template", "object"),
-				"put":    operation("UpdateRecurrence", "Update a recurring template", "object"),
+				"put":    operation("UpdateRecurrence", "Update a recurring template (prefer repeat_type/repeat_every; interval_days is deprecated)", "object"),
 				"delete": operation("DeleteRecurrence", "Delete a recurring template", "none"),
 			},
 			"/api/v1/recurrences/{id}/run": map[string]any{

@@ -33,11 +33,38 @@ func (in ruleRequest) toRule(base domain.Rule) domain.Rule {
 	if in.Name != "" {
 		out.Name = strings.TrimSpace(in.Name)
 	}
-	if in.Field != "" || in.Operator != "" || in.Value != "" {
-		out.Field, out.Operator, out.Value = in.Field, in.Operator, in.Value
+	if len(in.Triggers) > 0 {
+		// Triggers/Actions are authoritative when provided; legacy fields are
+		// only accepted for compatibility and are mirrored by Normalize.
+		out.Triggers = in.Triggers
+		out.Field, out.Operator, out.Value = "", "", ""
+	} else if in.Field != "" || in.Operator != "" || in.Value != "" {
+		trigger := domain.RuleTrigger{Field: in.Field, Operator: in.Operator, Value: in.Value}
+		if trigger.Field == "" {
+			trigger.Field = out.Field
+		}
+		if trigger.Operator == "" {
+			trigger.Operator = out.Operator
+		}
+		if trigger.Value == "" {
+			trigger.Value = out.Value
+		}
+		out.Triggers = []domain.RuleTrigger{trigger}
+		out.Field, out.Operator, out.Value = "", "", ""
 	}
-	if in.ActionField != "" || in.ActionValue != "" {
-		out.ActionField, out.ActionValue = in.ActionField, in.ActionValue
+	if len(in.Actions) > 0 {
+		out.Actions = in.Actions
+		out.ActionField, out.ActionValue = "", ""
+	} else if in.ActionField != "" || in.ActionValue != "" {
+		action := domain.RuleAction{Field: in.ActionField, Value: in.ActionValue}
+		if action.Field == "" {
+			action.Field = out.ActionField
+		}
+		if action.Value == "" {
+			action.Value = out.ActionValue
+		}
+		out.Actions = []domain.RuleAction{action}
+		out.ActionField, out.ActionValue = "", ""
 	}
 	if in.Enabled != nil {
 		out.Enabled = *in.Enabled
@@ -53,12 +80,6 @@ func (in ruleRequest) toRule(base domain.Rule) domain.Rule {
 	}
 	if in.AnyTrigger {
 		out.AnyTrigger = true
-	}
-	if len(in.Triggers) > 0 {
-		out.Triggers = in.Triggers
-	}
-	if len(in.Actions) > 0 {
-		out.Actions = in.Actions
 	}
 	return rules.Normalize(out)
 }

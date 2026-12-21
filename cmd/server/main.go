@@ -35,6 +35,12 @@ func main() {
 
 	_ = godotenv.Load()
 	cfg := config.Load()
+	if cfg.WebhookURL != "" {
+		log.Printf("deprecated: WEBHOOK_URL is deprecated and will be removed in v1.0; migrate to database webhooks via /api/v1/webhooks")
+	}
+	if cfg.BootstrapEmail != "" && cfg.BootstrapPassword != "" {
+		log.Printf("deprecated: BOOTSTRAP_EMAIL/BOOTSTRAP_PASSWORD bootstrap bearer tokens are deprecated and will be removed in v1.0; register a user and use /api/v1/auth/login")
+	}
 
 	ctx := context.Background()
 	st, err := store.Open(ctx, cfg.DBDriver, cfg.DBDSN)

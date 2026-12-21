@@ -60,8 +60,8 @@ func normalizeWebhookEvents(events []string) []string {
 	return out
 }
 
-// dispatchEvent sends an event to the legacy env webhook and all subscribed
-// webhooks, recording each delivery attempt.
+// dispatchEvent sends an event to the deprecated legacy env webhook (kept until
+// v1.0) and all subscribed database webhooks, recording each delivery attempt.
 func (s *Server) dispatchEvent(ctx context.Context, event string, payload any) {
 	if s.webhook != nil && s.webhook.URL != "" {
 		_, _ = s.webhook.SendWithResult(ctx, event, payload)

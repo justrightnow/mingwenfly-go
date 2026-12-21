@@ -58,7 +58,7 @@ go run ./cmd/server
 
 本地开发默认不启用认证。同时设置 `BOOTSTRAP_EMAIL` 与 `BOOTSTRAP_PASSWORD` 后，API 请求需要携带 Bearer Token。
 
-- 首次引导时可使用 `Authorization: Bearer email:password`。
+- `Authorization: Bearer email:password` 引导 Token 已弃用，计划在 v1.0 移除。
 - 注册用户后，通过 `POST /api/v1/auth/login` 获取长期 Token。
 - 首个注册用户自动成为 `admin`，后续注册用户为普通 `user`。
 - 所有财务数据按用户隔离（`owner_id`），用户只能查看和修改自己的数据。
@@ -149,7 +149,7 @@ curl http://localhost:8080/api/v1/accounts
   `POST /api/v1/webhooks/{id}/deliveries/{deliveryID}/redeliver`。
 - 支持事件：`transaction.created`、`recurrence.executed`、`budget.over_budget`、`webhook.test`。
 - 周期交易执行、预算超支、Webhook 投递失败会生成站内通知。
-- 仍兼容 `WEBHOOK_URL` 环境变量配置的旧版 Webhook。
+- 仍兼容 `WEBHOOK_URL` 环境变量配置的旧版 Webhook（已弃用，计划在 v1.0 移除）。
 
 ### 10. 多用户与权限
 
@@ -167,11 +167,13 @@ curl http://localhost:8080/api/v1/accounts
 | `DB_DSN` | `data/mingwenfly.db` | SQLite 文件路径或 PostgreSQL DSN |
 | `CORS_ORIGIN` | `*` | 允许的浏览器来源 |
 | `STATIC_DIR` | 空 | 可选，构建后的前端静态文件目录 |
-| `BOOTSTRAP_EMAIL` | 空 | 引导管理员邮箱 |
-| `BOOTSTRAP_PASSWORD` | 空 | 引导管理员密码 |
-| `WEBHOOK_URL` | 空 | 可选的旧版 Webhook 地址 |
-| `WEBHOOK_SECRET` | 空 | 通过 `X-Webhook-Secret` 请求头发送 |
+| `BOOTSTRAP_EMAIL` | 空 | 引导管理员邮箱（同时用于启用认证；旧版 Token 已弃用） |
+| `BOOTSTRAP_PASSWORD` | 空 | 引导管理员密码（旧版 Token 已弃用） |
+| `WEBHOOK_URL` | 空 | 已弃用的旧版 Webhook 地址（请改用数据库 Webhook） |
+| `WEBHOOK_SECRET` | 空 | 已弃用的旧版 `X-Webhook-Secret` 值 |
 | `UPLOAD_DIR` | `data/uploads` | 附件存储目录 |
+
+已弃用配置、旧版 API 字段与 v1.0 移除计划见 [`docs/deprecations.md`](docs/deprecations.md)。
 
 ## 发布版本
 

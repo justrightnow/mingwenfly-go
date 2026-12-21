@@ -41,8 +41,8 @@ func contains(list []string, want string) bool {
 	return false
 }
 
-// Normalize fills Triggers/Actions from the legacy single trigger/action
-// fields (and vice versa) and applies defaults.
+// Normalize fills Triggers/Actions from the deprecated legacy single
+// trigger/action fields (and mirrors the first entry back) and applies defaults.
 func Normalize(r domain.Rule) domain.Rule {
 	if len(r.Triggers) == 0 && r.Field != "" {
 		r.Triggers = []domain.RuleTrigger{{Field: r.Field, Operator: r.Operator, Value: r.Value}}

@@ -60,9 +60,10 @@ Base path: `/api/v1`
 Amounts are decimal strings to avoid floating-point errors. Each transaction request creates two journal lines per movement (one pair, or one pair per split) and updates the affected account balances.
 
 Authentication is enabled when `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` are
-configured. Send `Authorization: Bearer <token>` on API requests. During initial
-bootstrap, `<token>` may be `email:password`; use `POST /auth/login` to obtain a
-long-lived token. `/healthz` remains public.
+configured. Send `Authorization: Bearer <token>` on API requests. The legacy
+bootstrap token `email:password` is deprecated and will be removed in v1.0;
+register a user and use `POST /auth/login` to obtain a long-lived token instead.
+`/healthz` remains public.
 
 The first registered user becomes `admin`; later registrations become regular
 `user` accounts. Every finance object (accounts, transactions, categories, tags,
@@ -82,10 +83,16 @@ and `webhook.test`. Webhooks configured through the API are stored in the
 database, delivered with an optional `X-Webhook-Secret` header, and every
 delivery is recorded in the delivery log. Failed deliveries are retried
 automatically up to 3 attempts with short backoff; the delivery record exposes
-`attempts`. The legacy `WEBHOOK_URL` environment
-webhook continues to receive all events. Recurrence execution and budget
-overruns also create in-app notifications; failed webhook deliveries create an
-error notification.
+`attempts`. The legacy `WEBHOOK_URL` environment webhook is deprecated (planned
+for removal in v1.0) and continues to receive all events for now. Recurrence
+execution and budget overruns also create in-app notifications; failed webhook
+deliveries create an error notification.
+
+Rules should be written with `triggers`/`actions`; the legacy single-trigger
+fields (`field`, `operator`, `value`, `action_field`, `action_value`) are
+deprecated and only mirrored for compatibility. Recurrences should use
+`repeat_type`/`repeat_every`; `interval_days` is deprecated. See
+[`docs/deprecations.md`](deprecations.md) for the full migration plan.
 
 A generated OpenAPI 3 document is available at `/openapi.json`.
 

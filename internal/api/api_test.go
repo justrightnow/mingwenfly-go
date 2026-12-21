@@ -350,6 +350,29 @@ func TestPiggyBankAndAuditLog(t *testing.T) {
 	}
 }
 
+func TestRuleNewFieldsTakePrecedence(t *testing.T) {
+	s, st := newTestServer(t)
+	cat, err := st.CreateCategory(context.Background(), domain.Category{Name: "new-field-cat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"name":"precedence","field":"description","operator":"contains","value":"legacy","action_field":"description","action_value":"legacy-out","triggers":[{"field":"description","operator":"contains","value":"new"},{"field":"amount","operator":"greater_than","value":"5"}],"actions":[{"field":"category_id","value":"` + cat.ID + `"}]}`
+	w := request(t, s.Router(), http.MethodPost, "/api/v1/rules", body)
+	if w.Code != 201 {
+		t.Fatalf("create rule: %d %s", w.Code, w.Body.String())
+	}
+	var created domain.Rule
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if len(created.Triggers) != 2 || created.Triggers[0].Value != "new" || created.Value != "new" {
+		t.Fatalf("new triggers should win over legacy fields: %+v", created)
+	}
+	if len(created.Actions) != 1 || created.Actions[0].Field != "category_id" || created.ActionField != "category_id" {
+		t.Fatalf("new actions should win over legacy fields: %+v", created)
+	}
+}
+
 func TestCRUDEndpointsAndTransactionFilters(t *testing.T) {
 	s, st := newTestServer(t)
 	h := s.Router()

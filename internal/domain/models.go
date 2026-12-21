@@ -104,8 +104,9 @@ type RuleAction struct {
 }
 
 // Rule automatically changes a transaction field when its triggers match.
-// Field/Operator/Value and ActionField/ActionValue remain the legacy single
-// trigger/action representation and mirror the first entry in Triggers/Actions.
+// Field/Operator/Value and ActionField/ActionValue are the deprecated legacy
+// single trigger/action representation mirrored from the first entry in
+// Triggers/Actions; new clients should send Triggers/Actions only.
 type Rule struct {
 	ID             string        `json:"id"`
 	Name           string        `json:"name"`
@@ -123,7 +124,8 @@ type Rule struct {
 	Actions        []RuleAction  `json:"actions,omitempty"`
 }
 
-// Recurrence is a scheduled transaction template.
+// Recurrence is a scheduled transaction template. RepeatType/RepeatEvery are
+// authoritative; IntervalDays is deprecated and mirrors RepeatEvery for n_days.
 type Recurrence struct {
 	ID                   string          `json:"id"`
 	Name                 string          `json:"name"`

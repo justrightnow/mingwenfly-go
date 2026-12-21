@@ -9,19 +9,30 @@ import (
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
 )
 
-func (s *Store) CreateRecurrence(ctx context.Context, r domain.Recurrence) (domain.Recurrence, error) {
-	if r.ID == "" {
-		r.ID = uuid.NewString()
-	}
-	if r.IntervalDays <= 0 {
-		r.IntervalDays = 30
-	}
+func normalizeRecurrenceDefaults(r domain.Recurrence) domain.Recurrence {
 	if r.RepeatType == "" {
 		r.RepeatType = "n_days"
 	}
 	if r.RepeatEvery <= 0 {
-		r.RepeatEvery = 1
+		if r.IntervalDays > 0 {
+			r.RepeatEvery = r.IntervalDays
+		} else {
+			r.RepeatEvery = 1
+		}
 	}
+	if r.RepeatType == "n_days" {
+		r.IntervalDays = r.RepeatEvery
+	} else if r.IntervalDays <= 0 {
+		r.IntervalDays = 1
+	}
+	return r
+}
+
+func (s *Store) CreateRecurrence(ctx context.Context, r domain.Recurrence) (domain.Recurrence, error) {
+	if r.ID == "" {
+		r.ID = uuid.NewString()
+	}
+	r = normalizeRecurrenceDefaults(r)
 	err := s.exec(ctx, `INSERT INTO recurrences(id,owner_id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active,repeat_type,repeat_every,repeat_until,remaining_repetitions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, s.owner(ctx), r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description,
 		nullString(r.CategoryID), r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active,
@@ -78,15 +89,7 @@ func (s *Store) UpdateRecurrenceNextDate(ctx context.Context, id string, next ti
 }
 
 func (s *Store) UpdateRecurrence(ctx context.Context, r domain.Recurrence) (domain.Recurrence, error) {
-	if r.IntervalDays <= 0 {
-		r.IntervalDays = 30
-	}
-	if r.RepeatType == "" {
-		r.RepeatType = "n_days"
-	}
-	if r.RepeatEvery <= 0 {
-		r.RepeatEvery = 1
-	}
+	r = normalizeRecurrenceDefaults(r)
 	err := s.exec(ctx, `UPDATE recurrences SET name=?,type=?,source_id=?,target_id=?,amount=?,currency=?,description=?,category_id=?,start_date=?,interval_days=?,next_date=?,active=?,repeat_type=?,repeat_every=?,repeat_until=?,remaining_repetitions=? WHERE id=? AND owner_id=?`,
 		r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description, nullString(r.CategoryID),
 		r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active,

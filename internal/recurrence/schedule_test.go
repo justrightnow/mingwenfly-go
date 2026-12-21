@@ -41,6 +41,18 @@ func TestNextDateRepeatTypes(t *testing.T) {
 	}
 }
 
+func TestNextDateNDaysUsesRepeatEvery(t *testing.T) {
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if got := NextDate(baseRecurrence(RepeatNDays, 7, from), from); !got.Equal(from.AddDate(0, 0, 7)) {
+		t.Fatalf("n_days every 7: got %s", got)
+	}
+	legacy := baseRecurrence(RepeatNDays, 0, from)
+	legacy.IntervalDays = 30
+	if got := NextDate(legacy, from); !got.Equal(from.AddDate(0, 0, 30)) {
+		t.Fatalf("legacy interval_days 30: got %s", got)
+	}
+}
+
 func TestAdvanceRemainingAndUntil(t *testing.T) {
 	r := baseRecurrence(RepeatMonthly, 1, time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC))
 	r.RemainingRepetitions = 2
