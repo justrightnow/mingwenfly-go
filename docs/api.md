@@ -10,11 +10,15 @@ Base path: `/api/v1`
 - `POST /tags`, `GET /tags`
 - `POST /budgets`, `GET /budgets`
 - `POST /transactions`, `GET /transactions`
+- `GET /transactions/{id}`, `DELETE /transactions/{id}` (reverses account balances)
+- `POST /accounts/{id}/balance` — signed manual balance adjustment
 - `POST /transactions/import` — import CSV rows; creates two balanced journal lines per row
 - `GET /transactions/export` — export journal lines as CSV
 - `POST /rules`, `GET /rules`, `POST /rules/test`
 - `POST /recurrences`, `GET /recurrences`, `POST /recurrences/{id}/run`
 - `GET /reports/summary`
+- `GET /reports/categories` — income and expense totals by category
+- `GET /reports/monthly` — income and expense totals by month
 - `POST /auth/register`, `POST /auth/login`, `POST /auth/tokens`
 
 Amounts are decimal strings to avoid floating-point errors. Each transaction request creates two journal lines and updates both account balances.
@@ -27,3 +31,5 @@ long-lived token. `/healthz` remains public.
 Webhook events use JSON with `event`, `payload`, and `sent_at`. Transaction
 creation emits `transaction.created`; recurrence execution emits
 `recurrence.executed`.
+
+A generated OpenAPI 3 document is available at `/openapi.json`.

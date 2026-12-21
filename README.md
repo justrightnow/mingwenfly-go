@@ -14,6 +14,7 @@ A lightweight, self-hosted personal finance manager rewritten in Go. Inspired by
 - Compatible concepts with Firefly III: accounts, transactions, transfers, budgets, categories, tags.
 - Simple REST JSON API for future web/mobile clients.
 - Optional React frontend served as static files.
+- Built-in OpenAPI 3 document at `/openapi.json`.
 
 ## Quick start
 
@@ -27,6 +28,9 @@ The API listens on `:8080` by default. Health check:
 ```bash
 curl http://localhost:8080/healthz
 ```
+
+Open the welcome page at `http://localhost:8080/` or inspect the API document
+at `http://localhost:8080/openapi.json`.
 
 By default, local development runs without authentication. Set both
 `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` to require a bearer token. During

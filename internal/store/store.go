@@ -246,6 +246,63 @@ func (s *Store) CreateTransactions(ctx context.Context, txs []domain.Transaction
 	return nil
 }
 
+func (s *Store) GetTransaction(ctx context.Context, id string) (domain.Transaction, error) {
+	var tx domain.Transaction
+	var typ, amount, currency, date, created string
+	var category, budget sql.NullString
+	err := s.queryRow(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,created_at FROM transactions WHERE id=?`, id).
+		Scan(&tx.ID, &tx.GroupID, &typ, &tx.SourceID, &tx.TargetID, &amount, &currency, &tx.Description, &date, &category, &budget, &created)
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	tx.Type = domain.TransactionType(typ)
+	tx.Amount, err = domain.NewMoney(amount, currency)
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	tx.Date, _ = time.Parse(time.RFC3339, date)
+	tx.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+	tx.CategoryID = category.String
+	tx.BudgetID = budget.String
+	tagRows, err := s.query(ctx, `SELECT tag_id FROM transaction_tags WHERE transaction_id=?`, id)
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	defer tagRows.Close()
+	for tagRows.Next() {
+		var tagID string
+		if err := tagRows.Scan(&tagID); err != nil {
+			return domain.Transaction{}, err
+		}
+		tx.TagIDs = append(tx.TagIDs, tagID)
+	}
+	return tx, tagRows.Err()
+}
+
+func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
+	tx, err := s.GetTransaction(ctx, id)
+	if err != nil {
+		return err
+	}
+	var sourceDelta, targetDelta decimal.Decimal
+	switch tx.Type {
+	case domain.TxWithdrawal, domain.TxTransfer:
+		sourceDelta, targetDelta = tx.Amount.Amount, tx.Amount.Amount.Neg()
+	case domain.TxDeposit, domain.TxOpening:
+		sourceDelta, targetDelta = tx.Amount.Amount.Neg(), tx.Amount.Amount
+	}
+	if err := s.exec(ctx, `DELETE FROM transaction_tags WHERE transaction_id=?`, id); err != nil {
+		return err
+	}
+	if err := s.exec(ctx, `DELETE FROM transactions WHERE id=?`, id); err != nil {
+		return err
+	}
+	if err := s.UpdateBalance(ctx, tx.SourceID, sourceDelta); err != nil {
+		return err
+	}
+	return s.UpdateBalance(ctx, tx.TargetID, targetDelta)
+}
+
 func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {
 	rows, err := s.query(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,created_at FROM transactions ORDER BY tx_date DESC, created_at DESC`)
 	if err != nil {

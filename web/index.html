@@ -16,16 +16,19 @@
   </style>
 </head>
 <body>
-  <span class="tag">Early milestone</span>
+  <span class="tag">Milestone 2</span>
   <h1>mingwenfly-go</h1>
-  <p>A lightweight Go rewrite of Firefly III concepts. The REST API is ready for accounts, transactions, categories, tags and budgets.</p>
+  <p>A lightweight Go rewrite of Firefly III concepts, with double-entry transactions, rules, recurrences, reports, authentication and webhooks.</p>
   <div class="grid">
     <div class="card"><h3>Health</h3><code>GET /healthz</code></div>
     <div class="card"><h3>Accounts</h3><code>/api/v1/accounts</code></div>
     <div class="card"><h3>Transactions</h3><code>/api/v1/transactions</code></div>
     <div class="card"><h3>Summary</h3><code>/api/v1/reports/summary</code></div>
+    <div class="card"><h3>Rules</h3><code>/api/v1/rules</code></div>
+    <div class="card"><h3>Recurrences</h3><code>/api/v1/recurrences</code></div>
   </div>
   <h2>Quick start</h2>
-  <pre>curl http://localhost:8080/healthz</pre>
+  <pre>curl http://localhost:8080/healthz
+curl http://localhost:8080/openapi.json</pre>
 </body>
 </html>

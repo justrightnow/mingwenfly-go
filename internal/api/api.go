@@ -72,6 +72,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/auth/tokens", s.createAPIToken)
 		r.Post("/accounts", s.createAccount)
 		r.Get("/accounts", s.listAccounts)
+		r.Post("/accounts/{id}/balance", s.adjustBalance)
 		r.Delete("/accounts/{id}", s.deleteAccount)
 		r.Post("/categories", s.createCategory)
 		r.Get("/categories", s.listCategories)
@@ -81,6 +82,8 @@ func (s *Server) Router() http.Handler {
 		r.Get("/budgets", s.listBudgets)
 		r.Post("/transactions", s.createTransaction)
 		r.Get("/transactions", s.listTransactions)
+		r.Get("/transactions/{id}", s.getTransaction)
+		r.Delete("/transactions/{id}", s.deleteTransaction)
 		r.Post("/transactions/import", s.importTransactions)
 		r.Get("/transactions/export", s.exportTransactions)
 		r.Post("/rules", s.createRule)
@@ -90,6 +93,8 @@ func (s *Server) Router() http.Handler {
 		r.Get("/recurrences", s.listRecurrences)
 		r.Post("/recurrences/{id}/run", s.runRecurrence)
 		r.Get("/reports/summary", s.summary)
+		r.Get("/reports/categories", s.categoryReport)
+		r.Get("/reports/monthly", s.monthlyReport)
 	})
 	return r
 }
@@ -427,6 +432,49 @@ func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, result.Transactions)
 }
 
+func (s *Server) adjustBalance(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var in struct {
+		Amount string `json:"amount"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	delta, err := decimal.NewFromString(in.Amount)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid amount: %w", err))
+		return
+	}
+	if err := s.store.UpdateBalance(r.Context(), id, delta); err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	a, err := s.store.GetAccount(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) getTransaction(w http.ResponseWriter, r *http.Request) {
+	tx, err := s.store.GetTransaction(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tx)
+}
+
+func (s *Server) deleteTransaction(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteTransaction(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {
 	out, err := s.store.ListTransactions(r.Context())
 	if err != nil {
@@ -447,8 +495,21 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	var income, expense decimal.Decimal
+	income, expense := decimal.Zero, decimal.Zero
+	netWorth := decimal.Zero
+	for _, a := range accounts {
+		if a.IncludeNetWorth {
+			balance, _ := decimal.NewFromString(a.Balance)
+			netWorth = netWorth.Add(balance)
+		}
+	}
+	// Count journal lines once per transaction group.
+	seen := make(map[string]bool, len(txs)/2)
 	for _, tx := range txs {
+		if seen[tx.GroupID] {
+			continue
+		}
+		seen[tx.GroupID] = true
 		switch tx.Type {
 		case domain.TxDeposit:
 			income = income.Add(tx.Amount.Amount)
@@ -458,11 +519,83 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"account_count":     len(accounts),
-		"transaction_count": len(txs),
+		"transaction_count": len(seen),
+		"journal_lines":     len(txs),
 		"income":            income.StringFixed(2),
 		"expense":           expense.StringFixed(2),
 		"net":               income.Sub(expense).StringFixed(2),
+		"net_worth":         netWorth.StringFixed(2),
 	})
+}
+
+func categoryTotals(txs []domain.Transaction, typ domain.TransactionType) map[string]decimal.Decimal {
+	out := make(map[string]decimal.Decimal)
+	seen := make(map[string]bool, len(txs)/2)
+	for _, tx := range txs {
+		if tx.Type != typ || tx.CategoryID == "" || seen[tx.GroupID] {
+			continue
+		}
+		seen[tx.GroupID] = true
+		out[tx.CategoryID] = out[tx.CategoryID].Add(tx.Amount.Amount)
+	}
+	return out
+}
+
+func (s *Server) categoryReport(w http.ResponseWriter, r *http.Request) {
+	txs, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"income_by_category":  decimalMapStrings(categoryTotals(txs, domain.TxDeposit)),
+		"expense_by_category": decimalMapStrings(categoryTotals(txs, domain.TxWithdrawal)),
+	})
+}
+
+func decimalMapStrings(in map[string]decimal.Decimal) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v.StringFixed(2)
+	}
+	return out
+}
+
+func (s *Server) monthlyReport(w http.ResponseWriter, r *http.Request) {
+	txs, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	type totals struct {
+		Income  decimal.Decimal
+		Expense decimal.Decimal
+	}
+	byMonth := make(map[string]*totals)
+	seen := make(map[string]bool, len(txs)/2)
+	for _, tx := range txs {
+		if seen[tx.GroupID] {
+			continue
+		}
+		seen[tx.GroupID] = true
+		month := tx.Date.UTC().Format("2006-01")
+		t, ok := byMonth[month]
+		if !ok {
+			t = &totals{}
+			byMonth[month] = t
+		}
+		switch tx.Type {
+		case domain.TxDeposit:
+			t.Income = t.Income.Add(tx.Amount.Amount)
+		case domain.TxWithdrawal:
+			t.Expense = t.Expense.Add(tx.Amount.Amount)
+		}
+	}
+	out := make(map[string]map[string]string, len(byMonth))
+	for month, t := range byMonth {
+		out[month] = map[string]string{"income": t.Income.StringFixed(2), "expense": t.Expense.StringFixed(2), "net": t.Income.Sub(t.Expense).StringFixed(2)}
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) importTransactions(w http.ResponseWriter, r *http.Request) {

@@ -194,3 +194,83 @@ func TestRegisterLoginAndBearerAuth(t *testing.T) {
 		t.Fatalf("authenticated request: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestReportsCountGroupsOnce(t *testing.T) {
+	s, st := newTestServer(t)
+	src := createTestAccount(t, st, "salary")
+	target := createTestAccount(t, st, "wallet")
+	cat, err := st.CreateCategory(context.Background(), domain.Category{Name: "groceries"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"type":"deposit","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"100.00","currency":"CNY","date":"2026-02-03T00:00:00Z","category_id":"` + cat.ID + `"}`
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body); w.Code != 201 {
+		t.Fatalf("create deposit: %d %s", w.Code, w.Body.String())
+	}
+	body = `{"type":"withdrawal","source_id":"` + target.ID + `","target_id":"` + src.ID + `","amount":"20.00","currency":"CNY","date":"2026-02-04T00:00:00Z","category_id":"` + cat.ID + `"}`
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body); w.Code != 201 {
+		t.Fatalf("create withdrawal: %d %s", w.Code, w.Body.String())
+	}
+	summary := request(t, s.Router(), http.MethodGet, "/api/v1/reports/summary", "")
+	if summary.Code != 200 {
+		t.Fatalf("summary: %d %s", summary.Code, summary.Body.String())
+	}
+	var result struct {
+		TransactionCount int    `json:"transaction_count"`
+		JournalLines     int    `json:"journal_lines"`
+		Income           string `json:"income"`
+		Expense          string `json:"expense"`
+		NetWorth         string `json:"net_worth"`
+	}
+	if err := json.Unmarshal(summary.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.TransactionCount != 2 || result.JournalLines != 4 || result.Income != "100.00" || result.Expense != "20.00" {
+		t.Fatalf("unexpected summary: %+v", result)
+	}
+	if result.NetWorth != "0.00" {
+		t.Fatalf("net worth = %s, want 0.00", result.NetWorth)
+	}
+	categories := request(t, s.Router(), http.MethodGet, "/api/v1/reports/categories", "")
+	if !strings.Contains(categories.Body.String(), `"20.00"`) {
+		t.Fatalf("category report: %s", categories.Body.String())
+	}
+	monthly := request(t, s.Router(), http.MethodGet, "/api/v1/reports/monthly", "")
+	if !strings.Contains(monthly.Body.String(), `"2026-02"`) {
+		t.Fatalf("monthly report: %s", monthly.Body.String())
+	}
+}
+
+func TestDeleteTransactionReversesBalance(t *testing.T) {
+	s, st := newTestServer(t)
+	src := createTestAccount(t, st, "wallet")
+	target := createTestAccount(t, st, "market")
+	body := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + target.ID + `","amount":"15.00","currency":"CNY"}`
+	created := request(t, s.Router(), http.MethodPost, "/api/v1/transactions", body)
+	var lines []domain.Transaction
+	if err := json.Unmarshal(created.Body.Bytes(), &lines); err != nil || len(lines) != 2 {
+		t.Fatalf("create response: %s %v", created.Body.String(), err)
+	}
+	deleted := request(t, s.Router(), http.MethodDelete, "/api/v1/transactions/"+lines[0].ID, "")
+	if deleted.Code != 204 {
+		t.Fatalf("delete: %d %s", deleted.Code, deleted.Body.String())
+	}
+	for _, id := range []string{src.ID, target.ID} {
+		a, err := st.GetAccount(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Balance != "0.00" {
+			t.Fatalf("balance after delete = %s, want 0.00", a.Balance)
+		}
+	}
+}
+
+func TestSummaryEndpointReportsNetWorth(t *testing.T) {
+	s, st := newTestServer(t)
+	createTestAccount(t, st, "cash")
+	w := request(t, s.Router(), http.MethodGet, "/api/v1/reports/summary", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"net_worth":"0.00"`) {
+		t.Fatalf("summary: %d %s", w.Code, w.Body.String())
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/justrightnow/mingwenfly-go/internal/api"
 	"github.com/justrightnow/mingwenfly-go/internal/config"
+	"github.com/justrightnow/mingwenfly-go/internal/docs"
 	"github.com/justrightnow/mingwenfly-go/internal/notify"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
@@ -33,9 +35,19 @@ func main() {
 		WithBootstrapAuth(cfg.BootstrapEmail, cfg.BootstrapPassword)
 	st.RequireAuth(cfg.BootstrapEmail != "" && cfg.BootstrapPassword != "")
 
+	root := http.NewServeMux()
+	root.Handle("/healthz", apiServer.Router())
+	root.Handle("/api/", apiServer.Router())
+	root.Handle("/openapi.json", docs.Handler())
+	if cfg.StaticDir != "" {
+		root.Handle("/", http.FileServer(http.Dir(cfg.StaticDir)))
+	} else {
+		root.Handle("/", http.FileServer(http.Dir(filepath.Join("web"))))
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           apiServer.Router(),
+		Handler:           root,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -1,0 +1,95 @@
+package docs
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+// Handler serves a machine-readable OpenAPI 3 document for the current API.
+func Handler() http.Handler {
+	spec := map[string]any{
+		"openapi": "3.0.3",
+		"info": map[string]any{
+			"title":   "mingwenfly-go API",
+			"version": "0.2.0",
+		},
+		"servers": []any{map[string]any{"url": "/"}},
+		"components": map[string]any{
+			"securitySchemes": map[string]any{
+				"bearerAuth": map[string]any{"type": "http", "scheme": "bearer"},
+			},
+		},
+		"security": []any{map[string]any{"bearerAuth": []string{}}},
+		"paths": map[string]any{
+			"/api/v1/auth/register": map[string]any{
+				"post": operation("Register", "Create the first administrator account", "object"),
+			},
+			"/api/v1/auth/login": map[string]any{
+				"post": operation("Login", "Exchange email and password for a bearer token", "object"),
+			},
+			"/api/v1/auth/tokens": map[string]any{
+				"post": operation("CreateToken", "Create a named API token", "object"),
+			},
+			"/api/v1/accounts": map[string]any{
+				"get":  operation("ListAccounts", "List ledger accounts", "array"),
+				"post": operation("CreateAccount", "Create a ledger account", "object"),
+			},
+			"/api/v1/accounts/{id}/balance": map[string]any{
+				"post": operation("AdjustBalance", "Apply a signed balance adjustment", "object"),
+			},
+			"/api/v1/transactions": map[string]any{
+				"get":  operation("ListTransactions", "List journal lines", "array"),
+				"post": operation("CreateTransaction", "Create a balanced transaction", "array"),
+			},
+			"/api/v1/transactions/import": map[string]any{
+				"post": map[string]any{
+					"summary":     "ImportTransactionsCSV",
+					"description": "Import CSV rows and create balanced transaction groups",
+					"responses":   map[string]any{"201": map[string]any{"description": "Created"}},
+				},
+			},
+			"/api/v1/transactions/export": map[string]any{
+				"get": map[string]any{
+					"summary":   "ExportTransactionsCSV",
+					"responses": map[string]any{"200": map[string]any{"description": "CSV document"}},
+				},
+			},
+			"/api/v1/rules": map[string]any{
+				"get":  operation("ListRules", "List transaction rules", "array"),
+				"post": operation("CreateRule", "Create a transaction rule", "object"),
+			},
+			"/api/v1/recurrences": map[string]any{
+				"get":  operation("ListRecurrences", "List recurring templates", "array"),
+				"post": operation("CreateRecurrence", "Create a recurring template", "object"),
+			},
+			"/api/v1/reports/summary": map[string]any{
+				"get": operation("Summary", "Get totals and net worth", "object"),
+			},
+			"/api/v1/reports/categories": map[string]any{
+				"get": operation("CategoryReport", "Get income and expense by category", "object"),
+			},
+			"/api/v1/reports/monthly": map[string]any{
+				"get": operation("MonthlyReport", "Get income and expense by month", "object"),
+			},
+		},
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(spec)
+	})
+}
+
+func operation(summary, description, responseType string) map[string]any {
+	return map[string]any{
+		"summary":     summary,
+		"description": description,
+		"responses": map[string]any{
+			"200": map[string]any{
+				"description": "Success",
+				"content": map[string]any{
+					"application/json": map[string]any{"schema": map[string]any{"type": responseType}},
+				},
+			},
+		},
+	}
+}
