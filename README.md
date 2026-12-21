@@ -29,8 +29,9 @@ The API listens on `:8080` by default.
 
 ## Web admin UI
 
-A React + TypeScript admin interface lives in `web/` and covers the three core
-areas: accounts, transactions, and reports.
+A React + TypeScript admin interface lives in `web/` and covers accounts,
+transactions, reports, budgets, rules, recurring transactions, webhooks, and
+in-app notifications.
 
 ```bash
 # development: Vite dev server on :5173, proxies /api to :8080

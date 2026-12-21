@@ -34,6 +34,7 @@ export interface Transaction {
   notes?: string;
   piggy_bank_id?: string;
   cleared: boolean;
+  reconciled?: boolean;
   recurrence_id?: string;
   created_at: string;
   updated_at?: string;
@@ -60,6 +61,153 @@ export type MonthlyReport = Record<string, { income: string; expense: string; ne
 export interface CategoryReport {
   income_by_category: Record<string, string>;
   expense_by_category: Record<string, string>;
+}
+
+export interface Budget {
+  id: string;
+  name: string;
+  amount: string;
+  currency: string;
+  start_date: string;
+  end_date: string;
+  active: boolean;
+  notes?: string;
+}
+
+export interface BudgetUsage extends Budget {
+  spent: string;
+  remaining: string;
+  percent: number;
+  transaction_count: number;
+  over_budget: boolean;
+}
+
+export interface BudgetInput {
+  name: string;
+  amount: string;
+  currency: string;
+  start_date: string;
+  end_date: string;
+  active?: boolean;
+  notes?: string;
+}
+
+export interface RuleTrigger {
+  field: string;
+  operator: string;
+  value: string;
+}
+
+export interface RuleAction {
+  field: string;
+  value: string;
+}
+
+export interface Rule {
+  id: string;
+  name: string;
+  field: string;
+  operator: string;
+  value: string;
+  action_field: string;
+  action_value: string;
+  enabled: boolean;
+  priority: number;
+  rule_group_id?: string;
+  stop_processing: boolean;
+  any_trigger: boolean;
+  triggers?: RuleTrigger[];
+  actions?: RuleAction[];
+}
+
+export interface RuleInput {
+  name: string;
+  enabled?: boolean;
+  priority?: number;
+  stop_processing?: boolean;
+  any_trigger?: boolean;
+  triggers: RuleTrigger[];
+  actions: RuleAction[];
+}
+
+export interface Recurrence {
+  id: string;
+  name: string;
+  type: TransactionType;
+  source_id: string;
+  target_id: string;
+  amount: string;
+  currency: string;
+  description: string;
+  category_id?: string;
+  start_date: string;
+  interval_days: number;
+  next_date: string;
+  active: boolean;
+  repeat_type: string;
+  repeat_every: number;
+  repeat_until?: string;
+  remaining_repetitions: number;
+}
+
+export interface RecurrenceInput {
+  name: string;
+  type: TransactionType;
+  source_id: string;
+  target_id: string;
+  amount: string;
+  currency: string;
+  description?: string;
+  category_id?: string;
+  start_date?: string;
+  next_date?: string;
+  repeat_type: string;
+  repeat_every: number;
+  repeat_until?: string;
+  remaining_repetitions?: number;
+  active?: boolean;
+}
+
+export interface Webhook {
+  id: string;
+  name: string;
+  url: string;
+  secret?: string;
+  events: string[];
+  active: boolean;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface WebhookInput {
+  name: string;
+  url: string;
+  secret?: string;
+  events?: string[];
+  active?: boolean;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  webhook_id: string;
+  event: string;
+  url: string;
+  payload: string;
+  status_code: number;
+  response_body?: string;
+  error?: string;
+  success: boolean;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface Notification {
+  id: string;
+  title: string;
+  message: string;
+  type: string;
+  read: boolean;
+  created_at: string;
 }
 
 export interface MetaTypes {
@@ -212,6 +360,61 @@ export const api = {
   categories: () => list<Category>('/categories'),
   createCategory: (name: string) =>
     request<Category>('/categories', { method: 'POST', body: JSON.stringify({ name }) }),
+
+  budgets: () => list<BudgetUsage>('/budgets'),
+  createBudget: (input: BudgetInput) =>
+    request<Budget>('/budgets', { method: 'POST', body: JSON.stringify(input) }),
+  updateBudget: (id: string, input: BudgetInput) =>
+    request<Budget>(`/budgets/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+  deleteBudget: (id: string) => request<void>(`/budgets/${id}`, { method: 'DELETE' }),
+
+  rules: () => list<Rule>('/rules'),
+  createRule: (input: RuleInput) =>
+    request<Rule>('/rules', { method: 'POST', body: JSON.stringify(input) }),
+  updateRule: (id: string, input: RuleInput) =>
+    request<Rule>(`/rules/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+  deleteRule: (id: string) => request<void>(`/rules/${id}`, { method: 'DELETE' }),
+  runRules: (ruleId?: string) =>
+    request<{ matched_groups: number; updated_groups: number; updated_lines: number }>('/rules/run', {
+      method: 'POST',
+      body: JSON.stringify(ruleId ? { rule_id: ruleId } : {}),
+    }),
+
+  recurrences: () => list<Recurrence>('/recurrences'),
+  createRecurrence: (input: RecurrenceInput) =>
+    request<Recurrence>('/recurrences', { method: 'POST', body: JSON.stringify(input) }),
+  updateRecurrence: (id: string, input: Partial<RecurrenceInput>) =>
+    request<Recurrence>(`/recurrences/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+  deleteRecurrence: (id: string) => request<void>(`/recurrences/${id}`, { method: 'DELETE' }),
+  runRecurrence: (id: string) =>
+    request<{ created: boolean; next_date: string }>(`/recurrences/${id}/run`, { method: 'POST' }),
+  runDueRecurrences: () =>
+    request<{ executed: number; results: unknown[]; failures: unknown[] }>('/recurrences/run-due', {
+      method: 'POST',
+    }),
+
+  webhooks: () => list<Webhook>('/webhooks'),
+  webhookEvents: async () => {
+    const data = await request<string[] | null>('/webhook-events');
+    return Array.isArray(data) ? data : [];
+  },
+  createWebhook: (input: WebhookInput) =>
+    request<Webhook>('/webhooks', { method: 'POST', body: JSON.stringify(input) }),
+  updateWebhook: (id: string, input: WebhookInput) =>
+    request<Webhook>(`/webhooks/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+  deleteWebhook: (id: string) => request<void>(`/webhooks/${id}`, { method: 'DELETE' }),
+  testWebhook: (id: string) =>
+    request<WebhookDelivery>(`/webhooks/${id}/test`, { method: 'POST' }),
+  webhookDeliveries: (id: string) => list<WebhookDelivery>(`/webhooks/${id}/deliveries`),
+  redeliverWebhook: (webhookId: string, deliveryId: string) =>
+    request<WebhookDelivery>(`/webhooks/${webhookId}/deliveries/${deliveryId}/redeliver`, {
+      method: 'POST',
+    }),
+
+  notifications: (unread = false) => list<Notification>(`/notifications${buildQuery({ unread: unread ? 'true' : undefined })}`),
+  readNotification: (id: string) => request<void>(`/notifications/${id}/read`, { method: 'POST' }),
+  readAllNotifications: () => request<void>('/notifications/read-all', { method: 'POST' }),
+  deleteNotification: (id: string) => request<void>(`/notifications/${id}`, { method: 'DELETE' }),
 
   summary: (currency?: string) =>
     request<Summary>(`/reports/summary${buildQuery({ currency })}`),

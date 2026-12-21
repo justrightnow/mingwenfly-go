@@ -35,7 +35,7 @@ curl http://localhost:8080/healthz
 
 ## Web 管理界面
 
-React + TypeScript 管理界面位于 `web/`，目前覆盖账户、交易、报表等核心页面。
+React + TypeScript 管理界面位于 `web/`，覆盖账户、交易、报表、预算、规则、周期交易、Webhook 与站内通知页面。
 
 ```bash
 # 开发模式：Vite 开发服务器运行在 :5173，并将 /api 代理到 :8080

@@ -5,6 +5,11 @@ const navItems = [
   { to: '/accounts', index: '01', label: '账户', sub: 'Accounts' },
   { to: '/transactions', index: '02', label: '交易', sub: 'Transactions' },
   { to: '/reports', index: '03', label: '报表', sub: 'Reports' },
+  { to: '/budgets', index: '04', label: '预算', sub: 'Budgets' },
+  { to: '/rules', index: '05', label: '规则', sub: 'Rules' },
+  { to: '/recurrences', index: '06', label: '周期交易', sub: 'Recurrences' },
+  { to: '/webhooks', index: '07', label: 'Webhook', sub: 'Webhooks' },
+  { to: '/notifications', index: '08', label: '通知', sub: 'Notifications' },
 ];
 
 export function Layout({ onLogout }: { onLogout: () => void }) {

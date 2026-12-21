@@ -2118,3 +2118,71 @@ a {
     padding: 20px;
   }
 }
+
+/* Budgets, rules, webhooks and notifications */
+.progress {
+  width: 100%;
+  min-width: 110px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.progress__bar {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #2f6f5e;
+  transition: width 0.35s ease;
+}
+
+.progress__bar--over {
+  background: #b3412f;
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rule-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px dashed rgba(15, 23, 42, 0.16);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.02);
+}
+
+.rule-builder__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rule-row {
+  display: grid;
+  grid-template-columns: 1.1fr 1.1fr 1.4fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.rule-row--action {
+  grid-template-columns: 1.1fr 1.6fr auto;
+}
+
+.rule-row .text-btn {
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .rule-row,
+  .rule-row--action {
+    grid-template-columns: 1fr;
+  }
+}

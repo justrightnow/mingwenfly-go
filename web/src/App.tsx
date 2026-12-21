@@ -6,6 +6,11 @@ import { LoginPage } from './pages/Login';
 import { AccountsPage } from './pages/Accounts';
 import { TransactionsPage } from './pages/Transactions';
 import { ReportsPage } from './pages/Reports';
+import { BudgetsPage } from './pages/Budgets';
+import { RulesPage } from './pages/Rules';
+import { RecurrencesPage } from './pages/Recurrences';
+import { WebhooksPage } from './pages/Webhooks';
+import { NotificationsPage } from './pages/Notifications';
 
 type AuthState = 'checking' | 'ready' | 'login';
 
@@ -56,6 +61,11 @@ export default function App() {
           <Route path="/accounts" element={<AccountsPage />} />
           <Route path="/transactions" element={<TransactionsPage />} />
           <Route path="/reports" element={<ReportsPage />} />
+          <Route path="/budgets" element={<BudgetsPage />} />
+          <Route path="/rules" element={<RulesPage />} />
+          <Route path="/recurrences" element={<RecurrencesPage />} />
+          <Route path="/webhooks" element={<WebhooksPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="*" element={<Navigate to="/accounts" replace />} />
         </Route>
       </Routes>
