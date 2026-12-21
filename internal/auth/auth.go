@@ -2,11 +2,15 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -105,7 +109,72 @@ func NewToken() (string, error) {
 }
 
 // HashToken hashes a token for storage.
+// GenerateTOTPSecret returns a random base32 secret for authenticator apps.
+func GenerateTOTPSecret() (string, error) {
+	b := make([]byte, 20)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+	bits := 0
+	value := 0
+	out := make([]byte, 0, 32)
+	for _, v := range b {
+		value = (value << 8) | int(v)
+		bits += 8
+		for bits >= 5 {
+			out = append(out, alphabet[(value>>(bits-5))&31])
+			bits -= 5
+		}
+	}
+	if bits > 0 {
+		out = append(out, alphabet[(value<<(5-bits))&31])
+	}
+	return string(out), nil
+}
+
+// VerifyTOTP validates a 6-digit authenticator code for the current 30s window.
+func VerifyTOTPAt(secret, code string, at time.Time) bool {
+	if secret == "" || len(code) != 6 {
+		return false
+	}
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+	key := make([]byte, 0, len(secret)*5/8)
+	bits, value := 0, 0
+	for _, ch := range strings.ToUpper(secret) {
+		idx := strings.IndexByte(alphabet, byte(ch))
+		if idx < 0 {
+			return false
+		}
+		value = (value << 5) | idx
+		bits += 5
+		if bits >= 8 {
+			key = append(key, byte(value>>(bits-8)))
+			bits -= 8
+		}
+	}
+	for _, offset := range []int64{-1, 0, 1} {
+		counter := at.Unix()/30 + offset
+		msg := make([]byte, 8)
+		for i := 7; i >= 0; i-- {
+			msg[i] = byte(counter)
+			counter >>= 8
+		}
+		mac := hmac.New(sha1.New, key)
+		_, _ = mac.Write(msg)
+		sum := mac.Sum(nil)
+		bin := int(sum[len(sum)-1]&0x0f)<<24 | int(sum[len(sum)-2])<<16 | int(sum[len(sum)-3])<<8 | int(sum[len(sum)-4])
+		if fmt.Sprintf("%06d", bin%1000000) == code {
+			return true
+		}
+	}
+	return false
+}
+
 func HashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
 }
+
+// VerifyTOTP validates a code against the current time window.
+func VerifyTOTP(secret, code string) bool { return VerifyTOTPAt(secret, code, time.Now()) }

@@ -467,3 +467,68 @@ func TestAttachmentUploadListDownloadDelete(t *testing.T) {
 		t.Fatalf("delete: %d %s", deleted.Code, deleted.Body.String())
 	}
 }
+
+func TestTokenListRevokeAndTOTPSetup(t *testing.T) {
+	s, st := newTestServer(t)
+	st.RequireAuth(true)
+	h := s.Router()
+	if w := request(t, h, http.MethodPost, "/api/v1/auth/register", `{"email":"admin@example.com","password":"password123"}`); w.Code != 201 {
+		t.Fatalf("register: %d %s", w.Code, w.Body.String())
+	}
+	login := request(t, h, http.MethodPost, "/api/v1/auth/login", `{"email":"admin@example.com","password":"password123"}`)
+	var result struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(login.Body.Bytes(), &result); err != nil || result.Token == "" {
+		t.Fatalf("login: %s %v", login.Body.String(), err)
+	}
+	authed := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+result.Token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	tokens := authed(http.MethodGet, "/api/v1/auth/tokens", "")
+	if tokens.Code != 200 || !strings.Contains(tokens.Body.String(), "login") {
+		t.Fatalf("list tokens: %d %s", tokens.Code, tokens.Body.String())
+	}
+	created := authed(http.MethodPost, "/api/v1/auth/tokens", `{"name":"integration"}`)
+	var createdToken struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &createdToken); err != nil || createdToken.Token == "" {
+		t.Fatalf("create token: %s %v", created.Body.String(), err)
+	}
+	tokens = authed(http.MethodGet, "/api/v1/auth/tokens", "")
+	var list []domain.APIToken
+	if err := json.Unmarshal(tokens.Body.Bytes(), &list); err != nil || len(list) != 2 {
+		t.Fatalf("token list: %s %v", tokens.Body.String(), err)
+	}
+	revokedID := ""
+	for _, token := range list {
+		if token.Name == "integration" {
+			revokedID = token.ID
+		}
+	}
+	if revokedID == "" {
+		t.Fatal("integration token missing")
+	}
+	if w := authed(http.MethodDelete, "/api/v1/auth/tokens/"+revokedID, ""); w.Code != 204 {
+		t.Fatalf("revoke: %d %s", w.Code, w.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts", nil)
+	req.Header.Set("Authorization", "Bearer "+createdToken.Token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 401 {
+		t.Fatalf("revoked token still works: %d %s", w.Code, w.Body.String())
+	}
+	setup := authed(http.MethodPost, "/api/v1/auth/totp/setup", "")
+	var totp struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(setup.Body.Bytes(), &totp); err != nil || len(totp.Secret) != 32 {
+		t.Fatalf("totp setup: %s %v", setup.Body.String(), err)
+	}
+}

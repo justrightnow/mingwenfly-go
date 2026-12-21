@@ -27,6 +27,8 @@ Base path: `/api/v1`
 - `GET /reports/categories` — income and expense totals by category
 - `GET /reports/monthly` — income and expense totals by month
 - `POST /auth/register`, `POST /auth/login`, `POST /auth/tokens`
+- `GET /auth/tokens`, `DELETE /auth/tokens/{id}`
+- `POST /auth/totp/setup`, `POST /auth/totp/enable`
 
 Amounts are decimal strings to avoid floating-point errors. Each transaction request creates two journal lines and updates both account balances.
 
@@ -34,6 +36,8 @@ Authentication is enabled when `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` are
 configured. Send `Authorization: Bearer <token>` on API requests. During initial
 bootstrap, `<token>` may be `email:password`; use `POST /auth/login` to obtain a
 long-lived token. `/healthz` remains public.
+
+After enabling TOTP, `POST /auth/login` must include `{"code":"123456"}`.
 
 Webhook events use JSON with `event`, `payload`, and `sent_at`. Transaction
 creation emits `transaction.created`; recurrence execution emits
