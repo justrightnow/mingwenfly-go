@@ -82,6 +82,7 @@ func (s *Server) Router() http.Handler {
 			authMiddleware = auth.OptionalBootstrap(s.authStore)
 		}
 		r.Use(authMiddleware)
+		r.Use(s.ownerMiddleware)
 		r.Get("/meta/types", s.types)
 		r.Post("/exchange-rates", s.createExchangeRate)
 		r.Get("/exchange-rates", s.listExchangeRates)
@@ -98,6 +99,11 @@ func (s *Server) Router() http.Handler {
 		r.Delete("/auth/tokens/{id}", s.revokeAPIToken)
 		r.Post("/auth/totp/setup", s.setupTOTP)
 		r.Post("/auth/totp/enable", s.enableTOTP)
+		r.Get("/auth/me", s.me)
+		r.Get("/users", s.listUsers)
+		r.Post("/users", s.createUser)
+		r.Put("/users/{id}", s.updateUser)
+		r.Delete("/users/{id}", s.deleteUser)
 		r.Post("/accounts", s.createAccount)
 		r.Get("/accounts", s.listAccounts)
 		r.Get("/accounts/{id}", s.getAccount)
@@ -196,11 +202,20 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if _, err := s.store.CreateUser(r.Context(), in.Email, hash, "admin"); err != nil {
+	first := !s.store.HasUsers()
+	role := "user"
+	if first {
+		role = "admin"
+	}
+	id, err := s.store.CreateUser(r.Context(), in.Email, hash, role)
+	if err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"email": in.Email, "role": "admin"})
+	if first {
+		_ = s.store.ClaimUnownedData(r.Context(), id)
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "email": in.Email, "role": role})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -240,7 +255,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": token, "token_type": "Bearer", "role": role})
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "token_type": "Bearer", "role": role, "user_id": userID})
 }
 
 func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request) {

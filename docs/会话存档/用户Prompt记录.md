@@ -51,3 +51,22 @@ commit push
 ```text
 使用go语言，在我的github上新建一个开源项目，重写这个项目 ### 方案 A：兼容 Firefly III 的轻量重写 目标：保持功能接近、部署极简。Go 后端 + PostgreSQL/SQLite + React 前端 优先级：1. 账户、交易、转账、余额模型 2. 分类、标签、预算 3. 复式记账一致性校验 4. CSV 导入导出 5. 规则引擎 6. 周期交易 7. 报表 8. REST API 9. Webhook 与通知 10. 多用户与权限 https://github.com/firefly-iii/firefly-iii 对比还差哪些，逐一补上，勤push
 ```
+
+## Bug 修复 / CI
+
+### 4. 修复 CI / test 失败告警
+
+- 日期时间：2026-12-21
+- 所属会话存档：[Firefly III 兼容功能补齐](2026-12-21-firefly兼容功能补齐.md)
+- 任务类型：Bug 修复
+- 涉及模块：CI/CD、ledger 测试
+- 是否涉及代码修改：是
+- 状态：已完成
+- 关键词/标签：CI、go vet、GitHub Actions
+- 关联 PR/Issue：无
+- 备注：CI 在 go vet 阶段因 append with no values 失败
+
+```text
+CI / test
+Failed  也解决一下，老收到失败告警邮件
+```

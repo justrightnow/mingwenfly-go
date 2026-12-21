@@ -81,7 +81,8 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 
 ## 10. Multi-user and permissions
 
-- 🟡 Users, bcrypt passwords, bearer tokens, TOTP, API tokens
-- ⬜ Per-user data isolation
-- ⬜ Admin / user roles and user management endpoints
-- ⬜ First user becomes admin, later registrations become regular users
+- ✅ Users, bcrypt passwords, bearer tokens, TOTP, API tokens
+- ✅ Per-user data isolation via owner_id scoping (reports, ledger checks, webhooks, notifications)
+- ✅ Admin / user roles and user management endpoints (`/users`)
+- ✅ First user becomes admin, later registrations become regular users
+- ✅ `GET /auth/me` profile endpoint; first admin claims legacy unowned data

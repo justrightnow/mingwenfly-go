@@ -53,8 +53,8 @@ func (s *Store) CreateWebhook(ctx context.Context, w domain.Webhook) (domain.Web
 	if w.Events == nil {
 		w.Events = []string{}
 	}
-	err := s.exec(ctx, `INSERT INTO webhooks(id,name,url,secret,events_json,active,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)`,
-		w.ID, w.Name, w.URL, w.Secret, encodeStringList(w.Events), boolInt(w.Active), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	err := s.exec(ctx, `INSERT INTO webhooks(id,owner_id,name,url,secret,events_json,active,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+		w.ID, s.owner(ctx), w.Name, w.URL, w.Secret, encodeStringList(w.Events), boolInt(w.Active), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
 	return w, err
 }
 
@@ -62,7 +62,7 @@ func (s *Store) GetWebhook(ctx context.Context, id string) (domain.Webhook, erro
 	var w domain.Webhook
 	var events, created, updated sql.NullString
 	var active int
-	err := s.queryRow(ctx, `SELECT id,name,url,secret,events_json,active,created_at,updated_at FROM webhooks WHERE id=?`, id).
+	err := s.queryRow(ctx, `SELECT id,name,url,secret,events_json,active,created_at,updated_at FROM webhooks WHERE id=? AND owner_id=?`, id, s.owner(ctx)).
 		Scan(&w.ID, &w.Name, &w.URL, &w.Secret, &events, &active, &created, &updated)
 	if err != nil {
 		return domain.Webhook{}, err
@@ -77,7 +77,7 @@ func (s *Store) GetWebhook(ctx context.Context, id string) (domain.Webhook, erro
 }
 
 func (s *Store) ListWebhooks(ctx context.Context) ([]domain.Webhook, error) {
-	rows, err := s.query(ctx, `SELECT id,name,url,secret,events_json,active,created_at,updated_at FROM webhooks ORDER BY created_at`)
+	rows, err := s.query(ctx, `SELECT id,name,url,secret,events_json,active,created_at,updated_at FROM webhooks WHERE owner_id=? ORDER BY created_at`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -107,16 +107,16 @@ func (s *Store) UpdateWebhook(ctx context.Context, w domain.Webhook) (domain.Web
 	if w.Events == nil {
 		w.Events = []string{}
 	}
-	err := s.exec(ctx, `UPDATE webhooks SET name=?,url=?,secret=?,events_json=?,active=?,updated_at=? WHERE id=?`,
-		w.Name, w.URL, w.Secret, encodeStringList(w.Events), boolInt(w.Active), now.Format(time.RFC3339Nano), w.ID)
+	err := s.exec(ctx, `UPDATE webhooks SET name=?,url=?,secret=?,events_json=?,active=?,updated_at=? WHERE id=? AND owner_id=?`,
+		w.Name, w.URL, w.Secret, encodeStringList(w.Events), boolInt(w.Active), now.Format(time.RFC3339Nano), w.ID, s.owner(ctx))
 	return w, err
 }
 
 func (s *Store) DeleteWebhook(ctx context.Context, id string) error {
-	if err := s.exec(ctx, `DELETE FROM webhook_deliveries WHERE webhook_id=?`, id); err != nil {
+	if err := s.exec(ctx, `DELETE FROM webhook_deliveries WHERE webhook_id=? AND owner_id=?`, id, s.owner(ctx)); err != nil {
 		return err
 	}
-	return s.exec(ctx, `DELETE FROM webhooks WHERE id=?`, id)
+	return s.exec(ctx, `DELETE FROM webhooks WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }
 
 func (s *Store) CreateWebhookDelivery(ctx context.Context, d domain.WebhookDelivery) (domain.WebhookDelivery, error) {
@@ -126,8 +126,8 @@ func (s *Store) CreateWebhookDelivery(ctx context.Context, d domain.WebhookDeliv
 	if d.CreatedAt.IsZero() {
 		d.CreatedAt = time.Now().UTC()
 	}
-	err := s.exec(ctx, `INSERT INTO webhook_deliveries(id,webhook_id,event,url,payload,status_code,response_body,error,success,duration_ms,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		d.ID, d.WebhookID, d.Event, d.URL, d.Payload, d.StatusCode, d.ResponseBody, d.Error, boolInt(d.Success), d.DurationMS, d.CreatedAt.Format(time.RFC3339Nano))
+	err := s.exec(ctx, `INSERT INTO webhook_deliveries(id,owner_id,webhook_id,event,url,payload,status_code,response_body,error,success,duration_ms,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+		d.ID, s.owner(ctx), d.WebhookID, d.Event, d.URL, d.Payload, d.StatusCode, d.ResponseBody, d.Error, boolInt(d.Success), d.DurationMS, d.CreatedAt.Format(time.RFC3339Nano))
 	return d, err
 }
 
@@ -135,10 +135,10 @@ func (s *Store) ListWebhookDeliveries(ctx context.Context, webhookID string, lim
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	query := `SELECT id,webhook_id,event,url,payload,status_code,response_body,error,success,duration_ms,created_at FROM webhook_deliveries`
-	args := []any{}
+	query := `SELECT id,webhook_id,event,url,payload,status_code,response_body,error,success,duration_ms,created_at FROM webhook_deliveries WHERE owner_id=?`
+	args := []any{s.owner(ctx)}
 	if webhookID != "" {
-		query += ` WHERE webhook_id=?`
+		query += ` AND webhook_id=?`
 		args = append(args, webhookID)
 	}
 	query += ` ORDER BY created_at DESC LIMIT ?`
@@ -173,8 +173,8 @@ func (s *Store) CreateNotification(ctx context.Context, n domain.Notification) (
 	if n.CreatedAt.IsZero() {
 		n.CreatedAt = time.Now().UTC()
 	}
-	err := s.exec(ctx, `INSERT INTO notifications(id,title,message,type,read,created_at) VALUES (?,?,?,?,?,?)`,
-		n.ID, n.Title, n.Message, n.Type, boolInt(n.Read), n.CreatedAt.Format(time.RFC3339Nano))
+	err := s.exec(ctx, `INSERT INTO notifications(id,owner_id,title,message,type,read,created_at) VALUES (?,?,?,?,?,?,?)`,
+		n.ID, s.owner(ctx), n.Title, n.Message, n.Type, boolInt(n.Read), n.CreatedAt.Format(time.RFC3339Nano))
 	return n, err
 }
 
@@ -182,12 +182,14 @@ func (s *Store) ListNotifications(ctx context.Context, unreadOnly bool, limit in
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	query := `SELECT id,title,message,type,read,created_at FROM notifications`
+	query := `SELECT id,title,message,type,read,created_at FROM notifications WHERE owner_id=?`
+	args := []any{s.owner(ctx)}
 	if unreadOnly {
-		query += ` WHERE read=0`
+		query += ` AND read=0`
 	}
 	query += ` ORDER BY created_at DESC LIMIT ?`
-	rows, err := s.query(ctx, query, limit)
+	args = append(args, limit)
+	rows, err := s.query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -208,13 +210,13 @@ func (s *Store) ListNotifications(ctx context.Context, unreadOnly bool, limit in
 }
 
 func (s *Store) MarkNotificationRead(ctx context.Context, id string, read bool) error {
-	return s.exec(ctx, `UPDATE notifications SET read=? WHERE id=?`, boolInt(read), id)
+	return s.exec(ctx, `UPDATE notifications SET read=? WHERE id=? AND owner_id=?`, boolInt(read), id, s.owner(ctx))
 }
 
 func (s *Store) MarkAllNotificationsRead(ctx context.Context) error {
-	return s.exec(ctx, `UPDATE notifications SET read=1 WHERE read=0`)
+	return s.exec(ctx, `UPDATE notifications SET read=1 WHERE read=0 AND owner_id=?`, s.owner(ctx))
 }
 
 func (s *Store) DeleteNotification(ctx context.Context, id string) error {
-	return s.exec(ctx, `DELETE FROM notifications WHERE id=?`, id)
+	return s.exec(ctx, `DELETE FROM notifications WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }

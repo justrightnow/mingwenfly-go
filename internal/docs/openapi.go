@@ -80,6 +80,17 @@ func Handler() http.Handler {
 			"/api/v1/recurrences/{id}/run": map[string]any{
 				"post": operation("RunRecurrence", "Execute the next occurrence of a recurrence", "object"),
 			},
+			"/api/v1/auth/me": map[string]any{
+				"get": operation("Me", "Get the authenticated user's profile", "object"),
+			},
+			"/api/v1/users": map[string]any{
+				"get":  operation("ListUsers", "List users (admin only)", "array"),
+				"post": operation("CreateUser", "Create a user (admin only)", "object"),
+			},
+			"/api/v1/users/{id}": map[string]any{
+				"put":    operation("UpdateUser", "Update a user's role (admin only)", "object"),
+				"delete": operation("DeleteUser", "Delete a user (admin only; delete_data=true removes their data)", "none"),
+			},
 			"/api/v1/webhooks": map[string]any{
 				"get":  operation("ListWebhooks", "List webhooks", "array"),
 				"post": operation("CreateWebhook", "Create a webhook subscription", "object"),

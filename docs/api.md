@@ -42,7 +42,10 @@ Base path: `/api/v1`
 - `GET /reports/tags` — income and expense totals by tag with tag names; optional `date_from`, `date_to`
 - `GET /reports/net-worth` — net worth trend; optional `date_from`, `date_to`, `interval=month|day`
 - `GET /ledger/check` — double-entry consistency check (balances, group integrity, currencies)
-- `POST /auth/register`, `POST /auth/login`, `POST /auth/tokens`
+- `POST /auth/register`, `POST /auth/login`, `GET /auth/me`
+- `POST /auth/tokens`, `GET /auth/tokens`, `DELETE /auth/tokens/{id}`
+- `POST /auth/totp/setup`, `POST /auth/totp/enable`
+- `GET /users`, `POST /users`, `PUT /users/{id}`, `DELETE /users/{id}` (admin only; `?delete_data=true` removes the user's finance data)
 - `GET /auth/tokens`, `DELETE /auth/tokens/{id}`
 - `POST /auth/totp/setup`, `POST /auth/totp/enable`
 
@@ -52,6 +55,16 @@ Authentication is enabled when `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` are
 configured. Send `Authorization: Bearer <token>` on API requests. During initial
 bootstrap, `<token>` may be `email:password`; use `POST /auth/login` to obtain a
 long-lived token. `/healthz` remains public.
+
+The first registered user becomes `admin`; later registrations become regular
+`user` accounts. Every finance object (accounts, transactions, categories, tags,
+budgets, rules, recurrences, piggy banks, attachments, webhooks, notifications,
+audit log, reports and ledger checks) is scoped to the authenticated user, so
+users only see and modify their own data. When the first admin registers, legacy
+rows without an owner are assigned to that admin. Admin-only `/users` endpoints
+list, create, change roles and delete users; the last admin and the current user
+cannot be demoted or deleted. Webhook events and in-app notifications are
+emitted for the owning user only.
 
 After enabling TOTP, `POST /auth/login` must include `{"code":"123456"}`.
 

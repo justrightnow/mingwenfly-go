@@ -1330,3 +1330,281 @@ func TestWebhooksDeliveriesNotificationsAndBudgetAlert(t *testing.T) {
 		t.Fatalf("deleted webhook should be 404: %d", w.Code)
 	}
 }
+
+func TestMultiUserIsolationRolesAndProfile(t *testing.T) {
+	s, _ := newTestServer(t)
+	s.store.RequireAuth(true)
+	h := s.Router()
+
+	register := func(email string) map[string]any {
+		t.Helper()
+		w := request(t, h, http.MethodPost, "/api/v1/auth/register", `{"email":"`+email+`","password":"password123"}`)
+		if w.Code != 201 {
+			t.Fatalf("register %s: %d %s", email, w.Code, w.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	login := func(email string) string {
+		t.Helper()
+		w := request(t, h, http.MethodPost, "/api/v1/auth/login", `{"email":"`+email+`","password":"password123"}`)
+		if w.Code != 200 {
+			t.Fatalf("login %s: %d %s", email, w.Code, w.Body.String())
+		}
+		var out struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Token == "" {
+			t.Fatalf("login response: %s", w.Body.String())
+		}
+		return out.Token
+	}
+	authed := func(token, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+
+	first := register("admin@example.com")
+	if first["role"] != "admin" {
+		t.Fatalf("first user should be admin: %v", first)
+	}
+	second := register("user@example.com")
+	if second["role"] != "user" {
+		t.Fatalf("second user should be regular user: %v", second)
+	}
+	adminToken := login("admin@example.com")
+	userToken := login("user@example.com")
+
+	// Profile endpoint.
+	w := authed(adminToken, http.MethodGet, "/api/v1/auth/me", "")
+	if w.Code != 200 {
+		t.Fatalf("me: %d %s", w.Code, w.Body.String())
+	}
+	var me domain.User
+	if err := json.Unmarshal(w.Body.Bytes(), &me); err != nil || me.Email != "admin@example.com" || me.Role != "admin" {
+		t.Fatalf("unexpected me: %s %v", w.Body.String(), err)
+	}
+	if w := authed(userToken, http.MethodGet, "/api/v1/auth/me", ""); !strings.Contains(w.Body.String(), `"role":"user"`) {
+		t.Fatalf("user me: %s", w.Body.String())
+	}
+
+	// Admin user management.
+	if w := authed(userToken, http.MethodGet, "/api/v1/users", ""); w.Code != 403 {
+		t.Fatalf("regular user listing users should be 403: %d %s", w.Code, w.Body.String())
+	}
+	w = authed(adminToken, http.MethodGet, "/api/v1/users", "")
+	if w.Code != 200 {
+		t.Fatalf("admin list users: %d %s", w.Code, w.Body.String())
+	}
+	var users []domain.User
+	if err := json.Unmarshal(w.Body.Bytes(), &users); err != nil || len(users) != 2 {
+		t.Fatalf("users: %s %v", w.Body.String(), err)
+	}
+	w = authed(adminToken, http.MethodPost, "/api/v1/users", `{"email":"third@example.com","password":"password123"}`)
+	if w.Code != 201 {
+		t.Fatalf("admin create user: %d %s", w.Code, w.Body.String())
+	}
+	var third domain.User
+	if err := json.Unmarshal(w.Body.Bytes(), &third); err != nil || third.Role != "user" {
+		t.Fatalf("created user: %s %v", w.Body.String(), err)
+	}
+	if w := authed(adminToken, http.MethodPut, "/api/v1/users/"+third.ID, `{"role":"admin"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"role":"admin"`) {
+		t.Fatalf("promote user: %d %s", w.Code, w.Body.String())
+	}
+	if w := authed(adminToken, http.MethodPut, "/api/v1/users/"+third.ID, `{"role":"user"}`); w.Code != 200 {
+		t.Fatalf("demote user: %d %s", w.Code, w.Body.String())
+	}
+	if w := authed(adminToken, http.MethodDelete, "/api/v1/users/"+third.ID, ""); w.Code != 204 {
+		t.Fatalf("delete user: %d %s", w.Code, w.Body.String())
+	}
+	if w := authed(adminToken, http.MethodDelete, "/api/v1/users/"+me.ID, ""); w.Code != 400 {
+		t.Fatalf("self delete should fail: %d %s", w.Code, w.Body.String())
+	}
+	if w := authed(adminToken, http.MethodPut, "/api/v1/users/"+me.ID, `{"role":"user"}`); w.Code != 400 {
+		t.Fatalf("demoting last admin should fail: %d %s", w.Code, w.Body.String())
+	}
+
+	// Each user only sees their own accounts, even with the same names.
+	createAccount := func(token, name string) domain.Account {
+		t.Helper()
+		w := authed(token, http.MethodPost, "/api/v1/accounts", `{"name":"`+name+`","type":"asset","currency":"CNY"}`)
+		if w.Code != 201 {
+			t.Fatalf("create account %s: %d %s", name, w.Code, w.Body.String())
+		}
+		var a domain.Account
+		if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	adminSrc := createAccount(adminToken, "Admin Bank")
+	adminExp := createAccount(adminToken, "Admin Shop")
+	userSrc := createAccount(userToken, "User Bank")
+	userExp := createAccount(userToken, "User Shop")
+	if adminSrc.ID == userSrc.ID {
+		t.Fatal("accounts should have distinct IDs")
+	}
+	listAccounts := func(token string) []domain.Account {
+		t.Helper()
+		w := authed(token, http.MethodGet, "/api/v1/accounts", "")
+		if w.Code != 200 {
+			t.Fatalf("list accounts: %d %s", w.Code, w.Body.String())
+		}
+		var out []domain.Account
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := listAccounts(adminToken); len(got) != 2 || got[0].Name == "User Bank" || got[1].Name == "User Bank" {
+		t.Fatalf("admin accounts leaked: %+v", got)
+	}
+	if got := listAccounts(userToken); len(got) != 2 {
+		t.Fatalf("user accounts: %+v", got)
+	}
+	if w := authed(userToken, http.MethodGet, "/api/v1/accounts/"+adminSrc.ID, ""); w.Code != 404 {
+		t.Fatalf("cross-user account get should be 404: %d %s", w.Code, w.Body.String())
+	}
+
+	// Cross-user transaction reference is rejected; own transactions are isolated.
+	if w := authed(userToken, http.MethodPost, "/api/v1/transactions", `{"type":"withdrawal","source_id":"`+adminSrc.ID+`","target_id":"`+userExp.ID+`","amount":"5.00","currency":"CNY"}`); w.Code != 400 {
+		t.Fatalf("cross-user transaction should fail: %d %s", w.Code, w.Body.String())
+	}
+	if w := authed(adminToken, http.MethodPost, "/api/v1/transactions", `{"type":"withdrawal","source_id":"`+adminSrc.ID+`","target_id":"`+adminExp.ID+`","amount":"20.00","currency":"CNY","description":"admin lunch"}`); w.Code != 201 {
+		t.Fatalf("admin tx: %d %s", w.Code, w.Body.String())
+	}
+	if w := authed(userToken, http.MethodPost, "/api/v1/transactions", `{"type":"withdrawal","source_id":"`+userSrc.ID+`","target_id":"`+userExp.ID+`","amount":"7.00","currency":"CNY","description":"user lunch"}`); w.Code != 201 {
+		t.Fatalf("user tx: %d %s", w.Code, w.Body.String())
+	}
+	if w := authed(adminToken, http.MethodGet, "/api/v1/transactions", ""); strings.Contains(w.Body.String(), "user lunch") || !strings.Contains(w.Body.String(), "admin lunch") {
+		t.Fatalf("admin transactions: %s", w.Body.String())
+	}
+	if w := authed(userToken, http.MethodGet, "/api/v1/transactions", ""); strings.Contains(w.Body.String(), "admin lunch") || !strings.Contains(w.Body.String(), "user lunch") {
+		t.Fatalf("user transactions: %s", w.Body.String())
+	}
+
+	// Categories and tags can share names across users but remain isolated.
+	for _, token := range []string{adminToken, userToken} {
+		if w := authed(token, http.MethodPost, "/api/v1/categories", `{"name":"Food"}`); w.Code != 201 {
+			t.Fatalf("same category name should be allowed per user: %d %s", w.Code, w.Body.String())
+		}
+		if w := authed(token, http.MethodPost, "/api/v1/tags", `{"name":"urgent"}`); w.Code != 201 {
+			t.Fatalf("same tag name should be allowed per user: %d %s", w.Code, w.Body.String())
+		}
+	}
+	if w := authed(userToken, http.MethodGet, "/api/v1/categories", ""); strings.Count(w.Body.String(), `"name":"Food"`) != 1 {
+		t.Fatalf("user categories: %s", w.Body.String())
+	}
+
+	// Reports and ledger checks only cover the caller's data.
+	w = authed(adminToken, http.MethodGet, "/api/v1/reports/summary", "")
+	var adminSummary struct {
+		Expense          string `json:"expense"`
+		TransactionCount int    `json:"transaction_count"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &adminSummary); err != nil || adminSummary.Expense != "20.00" || adminSummary.TransactionCount != 1 {
+		t.Fatalf("admin summary: %s", w.Body.String())
+	}
+	w = authed(userToken, http.MethodGet, "/api/v1/reports/summary", "")
+	var userSummary struct {
+		Expense          string `json:"expense"`
+		TransactionCount int    `json:"transaction_count"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &userSummary); err != nil || userSummary.Expense != "7.00" || userSummary.TransactionCount != 1 {
+		t.Fatalf("user summary: %s", w.Body.String())
+	}
+	w = authed(userToken, http.MethodGet, "/api/v1/ledger/check", "")
+	var check struct {
+		OK              bool `json:"ok"`
+		CheckedAccounts int  `json:"checked_accounts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &check); err != nil || !check.OK || check.CheckedAccounts != 2 {
+		t.Fatalf("user ledger check: %s", w.Body.String())
+	}
+
+	// Rules, budgets, recurrences and notifications are isolated.
+	if w := authed(adminToken, http.MethodPost, "/api/v1/rules", `{"name":"admin rule","field":"description","operator":"contains","value":"lunch","action_field":"category_id","action_value":"x"}`); w.Code != 201 {
+		t.Fatalf("admin rule: %d %s", w.Code, w.Body.String())
+	}
+	if w := authed(userToken, http.MethodGet, "/api/v1/rules", ""); strings.Contains(w.Body.String(), "admin rule") {
+		t.Fatalf("rules leaked: %s", w.Body.String())
+	}
+	if w := authed(userToken, http.MethodPost, "/api/v1/budgets", `{"name":"user budget","amount":"50","currency":"CNY","start_date":"2026-01-01T00:00:00Z","end_date":"2026-01-31T23:59:59Z"}`); w.Code != 201 {
+		t.Fatalf("user budget: %d %s", w.Code, w.Body.String())
+	}
+	if w := authed(adminToken, http.MethodGet, "/api/v1/budgets", ""); strings.Contains(w.Body.String(), "user budget") {
+		t.Fatalf("budgets leaked: %s", w.Body.String())
+	}
+	recBody := `{"name":"user rent","type":"withdrawal","source_id":"` + userSrc.ID + `","target_id":"` + userExp.ID + `","amount":"1.00","currency":"CNY","start_date":"2026-06-01","repeat_type":"monthly","remaining_repetitions":1}`
+	if w := authed(userToken, http.MethodPost, "/api/v1/recurrences", recBody); w.Code != 201 {
+		t.Fatalf("user recurrence: %d %s", w.Code, w.Body.String())
+	}
+	if w := authed(adminToken, http.MethodGet, "/api/v1/recurrences", ""); strings.Contains(w.Body.String(), "user rent") {
+		t.Fatalf("recurrences leaked: %s", w.Body.String())
+	}
+	if w := authed(userToken, http.MethodPost, "/api/v1/recurrences/run-due?as_of=2026-07-01", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"executed":1`) {
+		t.Fatalf("user run-due: %d %s", w.Code, w.Body.String())
+	}
+	w = authed(userToken, http.MethodGet, "/api/v1/notifications", "")
+	if !strings.Contains(w.Body.String(), "Recurrence executed: user rent") {
+		t.Fatalf("user notifications: %s", w.Body.String())
+	}
+	w = authed(adminToken, http.MethodGet, "/api/v1/notifications", "")
+	if strings.Contains(w.Body.String(), "user rent") {
+		t.Fatalf("notifications leaked: %s", w.Body.String())
+	}
+}
+
+func TestFirstUserClaimsLegacyData(t *testing.T) {
+	s, st := newTestServer(t)
+	st.RequireAuth(true)
+	ctx := context.Background()
+	if _, err := st.CreateAccount(ctx, domain.Account{Name: "legacy", Type: domain.AccountAsset, Currency: "CNY", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Router()
+	if w := request(t, h, http.MethodPost, "/api/v1/auth/register", `{"email":"first@example.com","password":"password123"}`); w.Code != 201 {
+		t.Fatalf("register first: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(t, h, http.MethodPost, "/api/v1/auth/register", `{"email":"second@example.com","password":"password123"}`); w.Code != 201 {
+		t.Fatalf("register second: %d %s", w.Code, w.Body.String())
+	}
+	login := func(email string) string {
+		t.Helper()
+		w := request(t, h, http.MethodPost, "/api/v1/auth/login", `{"email":"`+email+`","password":"password123"}`)
+		var out struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.Token == "" {
+			t.Fatalf("login: %s", w.Body.String())
+		}
+		return out.Token
+	}
+	list := func(token string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 200 {
+			t.Fatalf("list accounts: %d %s", w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	firstToken := login("first@example.com")
+	secondToken := login("second@example.com")
+	if !strings.Contains(list(firstToken), "legacy") {
+		t.Fatalf("first admin should own legacy data: %s", list(firstToken))
+	}
+	if strings.Contains(list(secondToken), "legacy") {
+		t.Fatalf("second user should not see legacy data: %s", list(secondToken))
+	}
+}

@@ -1,5 +1,6 @@
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     type TEXT NOT NULL,
     currency TEXT NOT NULL,
@@ -12,16 +13,19 @@ CREATE TABLE IF NOT EXISTS accounts (
 
 CREATE TABLE IF NOT EXISTS categories (
     id TEXT PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE
+    owner_id TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS tags (
     id TEXT PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE
+    owner_id TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS budgets (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     amount TEXT NOT NULL,
     currency TEXT NOT NULL,
@@ -33,6 +37,7 @@ CREATE TABLE IF NOT EXISTS budgets (
 
 CREATE TABLE IF NOT EXISTS transactions (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     group_id TEXT NOT NULL,
     type TEXT NOT NULL,
     source_id TEXT NOT NULL,
@@ -61,6 +66,7 @@ CREATE INDEX IF NOT EXISTS idx_transactions_piggy_bank ON transactions(piggy_ban
 
 CREATE TABLE IF NOT EXISTS piggy_banks (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     account_id TEXT NOT NULL,
     target_amount TEXT,
@@ -74,6 +80,7 @@ CREATE TABLE IF NOT EXISTS piggy_banks (
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     action TEXT NOT NULL,
     object_type TEXT NOT NULL,
     object_id TEXT NOT NULL,
@@ -120,6 +127,7 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 
 CREATE TABLE IF NOT EXISTS rules (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     field TEXT NOT NULL,
     operator TEXT NOT NULL,
@@ -137,6 +145,7 @@ CREATE TABLE IF NOT EXISTS rules (
 
 CREATE TABLE IF NOT EXISTS recurrences (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     type TEXT NOT NULL,
     source_id TEXT NOT NULL,
@@ -157,6 +166,7 @@ CREATE TABLE IF NOT EXISTS recurrences (
 
 CREATE TABLE IF NOT EXISTS attachments (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     object_type TEXT NOT NULL,
     object_id TEXT NOT NULL,
     filename TEXT NOT NULL,
@@ -170,13 +180,15 @@ CREATE INDEX IF NOT EXISTS idx_attachments_object ON attachments(object_type, ob
 
 CREATE TABLE IF NOT EXISTS rule_groups (
     id TEXT PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE,
+    owner_id TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     active INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS webhooks (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     url TEXT NOT NULL,
     secret TEXT NOT NULL DEFAULT '',
@@ -189,6 +201,7 @@ CREATE INDEX IF NOT EXISTS idx_webhooks_active ON webhooks(active);
 
 CREATE TABLE IF NOT EXISTS webhook_deliveries (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     webhook_id TEXT NOT NULL,
     event TEXT NOT NULL,
     url TEXT NOT NULL,
@@ -204,6 +217,7 @@ CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_webhook ON webhook_deliveries(
 
 CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     title TEXT NOT NULL,
     message TEXT NOT NULL DEFAULT '',
     type TEXT NOT NULL DEFAULT 'info',

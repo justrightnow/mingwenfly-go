@@ -111,9 +111,36 @@ func (s *Store) migrate(ctx context.Context) error {
 		{"recurrences", "repeat_every", "INTEGER NOT NULL DEFAULT 1"},
 		{"recurrences", "repeat_until", "TEXT"},
 		{"recurrences", "remaining_repetitions", "INTEGER NOT NULL DEFAULT 0"},
+		{"accounts", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"categories", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"tags", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"budgets", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"transactions", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"piggy_banks", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"audit_log", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"rules", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"recurrences", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"attachments", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"rule_groups", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"webhooks", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"webhook_deliveries", "owner_id", "TEXT NOT NULL DEFAULT ''"},
+		{"notifications", "owner_id", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.column, c.ddl); err != nil {
+			return err
+		}
+	}
+	indexes := []string{
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_owner_name ON categories(owner_id, name)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_owner_name ON tags(owner_id, name)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_rule_groups_owner_name ON rule_groups(owner_id, name)`,
+	}
+	for _, table := range []string{"accounts", "categories", "tags", "budgets", "transactions", "piggy_banks", "audit_log", "rules", "recurrences", "attachments", "rule_groups", "webhooks", "webhook_deliveries", "notifications"} {
+		indexes = append(indexes, `CREATE INDEX IF NOT EXISTS idx_`+table+`_owner ON `+table+`(owner_id)`)
+	}
+	for _, statement := range indexes {
+		if _, err := s.db.ExecContext(ctx, statement); err != nil {
 			return err
 		}
 	}
@@ -176,14 +203,14 @@ func (s *Store) CreateAccount(ctx context.Context, in domain.Account) (domain.Ac
 	}
 	in.Balance = d.StringFixed(2)
 	err = s.exec(ctx, `INSERT INTO accounts
-        (id,name,type,currency,initial_balance,balance,include_net_worth,active,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?)`,
-		in.ID, in.Name, string(in.Type), in.Currency, in.InitialBalance, in.Balance, in.IncludeNetWorth, in.Active, in.CreatedAt.Format(time.RFC3339Nano))
+        (id,owner_id,name,type,currency,initial_balance,balance,include_net_worth,active,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		in.ID, s.owner(ctx), in.Name, string(in.Type), in.Currency, in.InitialBalance, in.Balance, in.IncludeNetWorth, in.Active, in.CreatedAt.Format(time.RFC3339Nano))
 	return in, err
 }
 
 func (s *Store) ListAccounts(ctx context.Context) ([]domain.Account, error) {
-	rows, err := s.query(ctx, `SELECT id,name,type,currency,initial_balance,balance,include_net_worth,active,created_at FROM accounts ORDER BY name`)
+	rows, err := s.query(ctx, `SELECT id,name,type,currency,initial_balance,balance,include_net_worth,active,created_at FROM accounts WHERE owner_id=? ORDER BY name`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +233,7 @@ func (s *Store) ListAccounts(ctx context.Context) ([]domain.Account, error) {
 }
 
 func (s *Store) GetAccount(ctx context.Context, id string) (domain.Account, error) {
-	row := s.queryRow(ctx, `SELECT id,name,type,currency,initial_balance,balance,include_net_worth,active,created_at FROM accounts WHERE id=?`, id)
+	row := s.queryRow(ctx, `SELECT id,name,type,currency,initial_balance,balance,include_net_worth,active,created_at FROM accounts WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 	var a domain.Account
 	var typ, created string
 	var include, active int
@@ -221,18 +248,18 @@ func (s *Store) GetAccount(ctx context.Context, id string) (domain.Account, erro
 }
 
 func (s *Store) DeleteAccount(ctx context.Context, id string) error {
-	return s.exec(ctx, `DELETE FROM accounts WHERE id=?`, id)
+	return s.exec(ctx, `DELETE FROM accounts WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }
 
 func (s *Store) CreateCategory(ctx context.Context, c domain.Category) (domain.Category, error) {
 	if c.ID == "" {
 		c.ID = uuid.NewString()
 	}
-	return c, s.exec(ctx, `INSERT INTO categories(id,name) VALUES (?,?)`, c.ID, c.Name)
+	return c, s.exec(ctx, `INSERT INTO categories(id,owner_id,name) VALUES (?,?,?)`, c.ID, s.owner(ctx), c.Name)
 }
 
 func (s *Store) ListCategories(ctx context.Context) ([]domain.Category, error) {
-	rows, err := s.query(ctx, `SELECT id,name FROM categories ORDER BY name`)
+	rows, err := s.query(ctx, `SELECT id,name FROM categories WHERE owner_id=? ORDER BY name`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -252,11 +279,11 @@ func (s *Store) CreateTag(ctx context.Context, t domain.Tag) (domain.Tag, error)
 	if t.ID == "" {
 		t.ID = uuid.NewString()
 	}
-	return t, s.exec(ctx, `INSERT INTO tags(id,name) VALUES (?,?)`, t.ID, t.Name)
+	return t, s.exec(ctx, `INSERT INTO tags(id,owner_id,name) VALUES (?,?,?)`, t.ID, s.owner(ctx), t.Name)
 }
 
 func (s *Store) ListTags(ctx context.Context) ([]domain.Tag, error) {
-	rows, err := s.query(ctx, `SELECT id,name FROM tags ORDER BY name`)
+	rows, err := s.query(ctx, `SELECT id,name FROM tags WHERE owner_id=? ORDER BY name`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -276,13 +303,13 @@ func (s *Store) CreateBudget(ctx context.Context, b domain.BudgetLimit) (domain.
 	if b.ID == "" {
 		b.ID = uuid.NewString()
 	}
-	err := s.exec(ctx, `INSERT INTO budgets(id,name,amount,currency,start_date,end_date,active,notes) VALUES (?,?,?,?,?,?,?,?)`,
-		b.ID, b.Name, b.Amount, b.Currency, b.StartDate.Format(time.RFC3339), b.EndDate.Format(time.RFC3339), b.Active, b.Notes)
+	err := s.exec(ctx, `INSERT INTO budgets(id,owner_id,name,amount,currency,start_date,end_date,active,notes) VALUES (?,?,?,?,?,?,?,?,?)`,
+		b.ID, s.owner(ctx), b.Name, b.Amount, b.Currency, b.StartDate.Format(time.RFC3339), b.EndDate.Format(time.RFC3339), b.Active, b.Notes)
 	return b, err
 }
 
 func (s *Store) ListBudgets(ctx context.Context) ([]domain.BudgetLimit, error) {
-	rows, err := s.query(ctx, `SELECT id,name,amount,currency,start_date,end_date,active,notes FROM budgets ORDER BY start_date`)
+	rows, err := s.query(ctx, `SELECT id,name,amount,currency,start_date,end_date,active,notes FROM budgets WHERE owner_id=? ORDER BY start_date`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +331,7 @@ func (s *Store) ListBudgets(ctx context.Context) ([]domain.BudgetLimit, error) {
 }
 
 func (s *Store) GetBudget(ctx context.Context, id string) (domain.BudgetLimit, error) {
-	row := s.queryRow(ctx, `SELECT id,name,amount,currency,start_date,end_date,active,notes FROM budgets WHERE id=?`, id)
+	row := s.queryRow(ctx, `SELECT id,name,amount,currency,start_date,end_date,active,notes FROM budgets WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 	var b domain.BudgetLimit
 	var start, end string
 	var active int
@@ -323,9 +350,9 @@ func (s *Store) CreateTransactions(ctx context.Context, txs []domain.Transaction
 	}
 	for _, tx := range txs {
 		if err := s.exec(ctx, `INSERT INTO transactions
-            (id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at,deleted_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			tx.ID, tx.GroupID, string(tx.Type), tx.SourceID, tx.TargetID, tx.Amount.String(), tx.Amount.Currency,
+            (id,owner_id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at,deleted_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			tx.ID, s.owner(ctx), tx.GroupID, string(tx.Type), tx.SourceID, tx.TargetID, tx.Amount.String(), tx.Amount.Currency,
 			tx.Description, tx.Date.Format(time.RFC3339), nullString(tx.CategoryID), nullString(tx.BudgetID),
 			nullString(tx.ExternalID), tx.Notes, nullString(tx.PiggyBankID), tx.Cleared, nullString(tx.RecurrenceID),
 			tx.CreatedAt.Format(time.RFC3339Nano), nullString(tx.UpdatedAt.Format(time.RFC3339Nano)), nil); err != nil {
@@ -346,7 +373,7 @@ func (s *Store) GetTransaction(ctx context.Context, id string) (domain.Transacti
 	var category, budget, externalID, piggyBankID, recurrenceID, updated, deleted sql.NullString
 	var notes string
 	var cleared int
-	err := s.queryRow(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at,deleted_at FROM transactions WHERE id=?`, id).
+	err := s.queryRow(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at,deleted_at FROM transactions WHERE id=? AND owner_id=?`, id, s.owner(ctx)).
 		Scan(&tx.ID, &tx.GroupID, &typ, &tx.SourceID, &tx.TargetID, &amount, &currency, &tx.Description, &date, &category, &budget, &externalID, &notes, &piggyBankID, &cleared, &recurrenceID, &created, &updated, &deleted)
 	if err != nil {
 		return domain.Transaction{}, err
@@ -398,7 +425,7 @@ func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 	deletedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	// A transaction group is one balanced movement made of two journal lines.
 	// Soft-delete the whole group and reverse balances once.
-	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=?,updated_at=? WHERE group_id=? AND deleted_at IS NULL`, deletedAt, deletedAt, tx.GroupID); err != nil {
+	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=?,updated_at=? WHERE group_id=? AND owner_id=? AND deleted_at IS NULL`, deletedAt, deletedAt, tx.GroupID, s.owner(ctx)); err != nil {
 		return err
 	}
 	if err := s.UpdateBalance(ctx, tx.SourceID, sourceDelta); err != nil {
@@ -408,7 +435,7 @@ func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 }
 
 func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {
-	rows, err := s.query(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at,deleted_at FROM transactions ORDER BY tx_date DESC, created_at DESC`)
+	rows, err := s.query(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at,deleted_at FROM transactions WHERE owner_id=? ORDER BY tx_date DESC, created_at DESC`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +513,7 @@ func (s *Store) UpdateBalance(ctx context.Context, accountID string, delta decim
 		return err
 	}
 	next := current.Add(delta).StringFixed(2)
-	return s.exec(ctx, `UPDATE accounts SET balance=? WHERE id=?`, next, accountID)
+	return s.exec(ctx, `UPDATE accounts SET balance=? WHERE id=? AND owner_id=?`, next, accountID, s.owner(ctx))
 }
 
 // TransferBetweenAccounts moves a positive amount from the from account to the to account.
@@ -617,14 +644,14 @@ func (s *Store) CreatePiggyBank(ctx context.Context, in domain.PiggyBank) (domai
 		}
 		return t.Format(time.RFC3339)
 	}
-	err := s.exec(ctx, `INSERT INTO piggy_banks(id,name,account_id,target_amount,currency,current_amount,start_date,target_date,notes,active) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		in.ID, in.Name, in.AccountID, nullString(in.TargetAmount), in.Currency, in.CurrentAmount,
+	err := s.exec(ctx, `INSERT INTO piggy_banks(id,owner_id,name,account_id,target_amount,currency,current_amount,start_date,target_date,notes,active) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		in.ID, s.owner(ctx), in.Name, in.AccountID, nullString(in.TargetAmount), in.Currency, in.CurrentAmount,
 		date(in.StartDate), date(in.TargetDate), in.Notes, in.Active)
 	return in, err
 }
 
 func (s *Store) ListPiggyBanks(ctx context.Context) ([]domain.PiggyBank, error) {
-	rows, err := s.query(ctx, `SELECT id,name,account_id,target_amount,currency,current_amount,start_date,target_date,notes,active FROM piggy_banks ORDER BY name`)
+	rows, err := s.query(ctx, `SELECT id,name,account_id,target_amount,currency,current_amount,start_date,target_date,notes,active FROM piggy_banks WHERE owner_id=? ORDER BY name`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -668,7 +695,7 @@ func (s *Store) UpdatePiggyBankAmount(ctx context.Context, id string, delta deci
 			return domain.PiggyBank{}, errors.New("piggy bank cannot have a negative balance")
 		}
 		b.CurrentAmount = next.StringFixed(2)
-		if err := s.exec(ctx, `UPDATE piggy_banks SET current_amount=? WHERE id=?`, b.CurrentAmount, id); err != nil {
+		if err := s.exec(ctx, `UPDATE piggy_banks SET current_amount=? WHERE id=? AND owner_id=?`, b.CurrentAmount, id, s.owner(ctx)); err != nil {
 			return domain.PiggyBank{}, err
 		}
 		return b, nil
@@ -677,12 +704,12 @@ func (s *Store) UpdatePiggyBankAmount(ctx context.Context, id string, delta deci
 }
 
 func (s *Store) CreateAuditEntry(ctx context.Context, actor, action, objectType, objectID, metadata string) error {
-	return s.exec(ctx, `INSERT INTO audit_log(id,action,object_type,object_id,actor,metadata,created_at) VALUES (?,?,?,?,?,?,?)`,
-		uuid.NewString(), action, objectType, objectID, nullString(actor), nullString(metadata), time.Now().UTC().Format(time.RFC3339Nano))
+	return s.exec(ctx, `INSERT INTO audit_log(id,owner_id,action,object_type,object_id,actor,metadata,created_at) VALUES (?,?,?,?,?,?,?,?)`,
+		uuid.NewString(), s.owner(ctx), action, objectType, objectID, nullString(actor), nullString(metadata), time.Now().UTC().Format(time.RFC3339Nano))
 }
 
 func (s *Store) ListAuditEntries(ctx context.Context) ([]domain.AuditEntry, error) {
-	rows, err := s.query(ctx, `SELECT id,action,object_type,object_id,actor,metadata,created_at FROM audit_log ORDER BY created_at DESC`)
+	rows, err := s.query(ctx, `SELECT id,action,object_type,object_id,actor,metadata,created_at FROM audit_log WHERE owner_id=? ORDER BY created_at DESC`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -733,14 +760,14 @@ func (s *Store) CreateRule(ctx context.Context, r domain.Rule) (domain.Rule, err
 		r.Priority = 100
 	}
 	triggers, actions := ruleJSON(r)
-	err := s.exec(ctx, `INSERT INTO rules(id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		r.ID, r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority,
+	err := s.exec(ctx, `INSERT INTO rules(id,owner_id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, s.owner(ctx), r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority,
 		nullString(r.RuleGroupID), r.StopProcessing, r.AnyTrigger, triggers, actions)
 	return r, err
 }
 
 func (s *Store) GetRule(ctx context.Context, id string) (domain.Rule, error) {
-	row := s.queryRow(ctx, `SELECT id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json FROM rules WHERE id=?`, id)
+	row := s.queryRow(ctx, `SELECT id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json FROM rules WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 	var r domain.Rule
 	var enabled, stop, any int
 	var group sql.NullString
@@ -757,7 +784,7 @@ func (s *Store) GetRule(ctx context.Context, id string) (domain.Rule, error) {
 }
 
 func (s *Store) ListRules(ctx context.Context) ([]domain.Rule, error) {
-	rows, err := s.query(ctx, `SELECT id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json FROM rules ORDER BY priority,id`)
+	rows, err := s.query(ctx, `SELECT id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json FROM rules WHERE owner_id=? ORDER BY priority,id`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -794,8 +821,8 @@ func (s *Store) CreateRecurrence(ctx context.Context, r domain.Recurrence) (doma
 	if r.RepeatEvery <= 0 {
 		r.RepeatEvery = 1
 	}
-	err := s.exec(ctx, `INSERT INTO recurrences(id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active,repeat_type,repeat_every,repeat_until,remaining_repetitions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		r.ID, r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description,
+	err := s.exec(ctx, `INSERT INTO recurrences(id,owner_id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active,repeat_type,repeat_every,repeat_until,remaining_repetitions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, s.owner(ctx), r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description,
 		nullString(r.CategoryID), r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active,
 		r.RepeatType, r.RepeatEvery, nullTime(r.RepeatUntil), r.RemainingRepetitions)
 	return r, err
@@ -831,12 +858,12 @@ func (s *Store) scanRecurrence(scan func(dest ...any) error) (domain.Recurrence,
 const recurrenceColumns = `id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active,repeat_type,repeat_every,repeat_until,remaining_repetitions`
 
 func (s *Store) GetRecurrence(ctx context.Context, id string) (domain.Recurrence, error) {
-	row := s.queryRow(ctx, `SELECT `+recurrenceColumns+` FROM recurrences WHERE id=?`, id)
+	row := s.queryRow(ctx, `SELECT `+recurrenceColumns+` FROM recurrences WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 	return s.scanRecurrence(row.Scan)
 }
 
 func (s *Store) ListRecurrences(ctx context.Context) ([]domain.Recurrence, error) {
-	rows, err := s.query(ctx, `SELECT `+recurrenceColumns+` FROM recurrences ORDER BY next_date`)
+	rows, err := s.query(ctx, `SELECT `+recurrenceColumns+` FROM recurrences WHERE owner_id=? ORDER BY next_date`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -853,7 +880,7 @@ func (s *Store) ListRecurrences(ctx context.Context) ([]domain.Recurrence, error
 }
 
 func (s *Store) UpdateRecurrenceNextDate(ctx context.Context, id string, next time.Time) error {
-	return s.exec(ctx, `UPDATE recurrences SET next_date=? WHERE id=?`, next.Format(time.RFC3339), id)
+	return s.exec(ctx, `UPDATE recurrences SET next_date=? WHERE id=? AND owner_id=?`, next.Format(time.RFC3339), id, s.owner(ctx))
 }
 
 func (s *Store) query(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
@@ -881,53 +908,53 @@ func (s *Store) UpdateAccount(ctx context.Context, in domain.Account) (domain.Ac
 	if _, err := decimal.NewFromString(in.InitialBalance); err != nil {
 		return domain.Account{}, fmt.Errorf("invalid initial balance: %w", err)
 	}
-	err := s.exec(ctx, `UPDATE accounts SET name=?,type=?,currency=?,initial_balance=?,include_net_worth=?,active=? WHERE id=?`,
-		in.Name, string(in.Type), in.Currency, in.InitialBalance, in.IncludeNetWorth, in.Active, in.ID)
+	err := s.exec(ctx, `UPDATE accounts SET name=?,type=?,currency=?,initial_balance=?,include_net_worth=?,active=? WHERE id=? AND owner_id=?`,
+		in.Name, string(in.Type), in.Currency, in.InitialBalance, in.IncludeNetWorth, in.Active, in.ID, s.owner(ctx))
 	return in, err
 }
 
 func (s *Store) GetCategory(ctx context.Context, id string) (domain.Category, error) {
 	var c domain.Category
-	err := s.queryRow(ctx, `SELECT id,name FROM categories WHERE id=?`, id).Scan(&c.ID, &c.Name)
+	err := s.queryRow(ctx, `SELECT id,name FROM categories WHERE id=? AND owner_id=?`, id, s.owner(ctx)).Scan(&c.ID, &c.Name)
 	return c, err
 }
 
 func (s *Store) UpdateCategory(ctx context.Context, c domain.Category) (domain.Category, error) {
-	return c, s.exec(ctx, `UPDATE categories SET name=? WHERE id=?`, c.Name, c.ID)
+	return c, s.exec(ctx, `UPDATE categories SET name=? WHERE id=? AND owner_id=?`, c.Name, c.ID, s.owner(ctx))
 }
 
 func (s *Store) DeleteCategory(ctx context.Context, id string) error {
-	return s.exec(ctx, `DELETE FROM categories WHERE id=?`, id)
+	return s.exec(ctx, `DELETE FROM categories WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }
 
 func (s *Store) GetTag(ctx context.Context, id string) (domain.Tag, error) {
 	var t domain.Tag
-	err := s.queryRow(ctx, `SELECT id,name FROM tags WHERE id=?`, id).Scan(&t.ID, &t.Name)
+	err := s.queryRow(ctx, `SELECT id,name FROM tags WHERE id=? AND owner_id=?`, id, s.owner(ctx)).Scan(&t.ID, &t.Name)
 	return t, err
 }
 
 func (s *Store) UpdateTag(ctx context.Context, t domain.Tag) (domain.Tag, error) {
-	return t, s.exec(ctx, `UPDATE tags SET name=? WHERE id=?`, t.Name, t.ID)
+	return t, s.exec(ctx, `UPDATE tags SET name=? WHERE id=? AND owner_id=?`, t.Name, t.ID, s.owner(ctx))
 }
 
 func (s *Store) DeleteTag(ctx context.Context, id string) error {
 	if err := s.exec(ctx, `DELETE FROM transaction_tags WHERE tag_id=?`, id); err != nil {
 		return err
 	}
-	return s.exec(ctx, `DELETE FROM tags WHERE id=?`, id)
+	return s.exec(ctx, `DELETE FROM tags WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }
 
 func (s *Store) UpdateBudget(ctx context.Context, b domain.BudgetLimit) (domain.BudgetLimit, error) {
 	if _, err := decimal.NewFromString(b.Amount); err != nil {
 		return domain.BudgetLimit{}, fmt.Errorf("invalid amount: %w", err)
 	}
-	err := s.exec(ctx, `UPDATE budgets SET name=?,amount=?,currency=?,start_date=?,end_date=?,active=?,notes=? WHERE id=?`,
-		b.Name, b.Amount, b.Currency, b.StartDate.Format(time.RFC3339), b.EndDate.Format(time.RFC3339), b.Active, b.Notes, b.ID)
+	err := s.exec(ctx, `UPDATE budgets SET name=?,amount=?,currency=?,start_date=?,end_date=?,active=?,notes=? WHERE id=? AND owner_id=?`,
+		b.Name, b.Amount, b.Currency, b.StartDate.Format(time.RFC3339), b.EndDate.Format(time.RFC3339), b.Active, b.Notes, b.ID, s.owner(ctx))
 	return b, err
 }
 
 func (s *Store) DeleteBudget(ctx context.Context, id string) error {
-	return s.exec(ctx, `DELETE FROM budgets WHERE id=?`, id)
+	return s.exec(ctx, `DELETE FROM budgets WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }
 
 func (s *Store) UpdateRule(ctx context.Context, r domain.Rule) (domain.Rule, error) {
@@ -935,21 +962,21 @@ func (s *Store) UpdateRule(ctx context.Context, r domain.Rule) (domain.Rule, err
 		r.Priority = 100
 	}
 	triggers, actions := ruleJSON(r)
-	err := s.exec(ctx, `UPDATE rules SET name=?,field=?,operator=?,value=?,action_field=?,action_value=?,enabled=?,priority=?,rule_group_id=?,stop_processing=?,any_trigger=?,triggers_json=?,actions_json=? WHERE id=?`,
+	err := s.exec(ctx, `UPDATE rules SET name=?,field=?,operator=?,value=?,action_field=?,action_value=?,enabled=?,priority=?,rule_group_id=?,stop_processing=?,any_trigger=?,triggers_json=?,actions_json=? WHERE id=? AND owner_id=?`,
 		r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority,
-		nullString(r.RuleGroupID), r.StopProcessing, r.AnyTrigger, triggers, actions, r.ID)
+		nullString(r.RuleGroupID), r.StopProcessing, r.AnyTrigger, triggers, actions, r.ID, s.owner(ctx))
 	return r, err
 }
 
 func (s *Store) DeleteRule(ctx context.Context, id string) error {
-	return s.exec(ctx, `DELETE FROM rules WHERE id=?`, id)
+	return s.exec(ctx, `DELETE FROM rules WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }
 
 // UpdateTransactionMetadata persists rule-mutable fields for one journal line.
 func (s *Store) UpdateTransactionMetadata(ctx context.Context, tx domain.Transaction) error {
-	return s.exec(ctx, `UPDATE transactions SET description=?,category_id=?,budget_id=?,notes=?,cleared=?,updated_at=? WHERE id=?`,
+	return s.exec(ctx, `UPDATE transactions SET description=?,category_id=?,budget_id=?,notes=?,cleared=?,updated_at=? WHERE id=? AND owner_id=?`,
 		tx.Description, nullString(tx.CategoryID), nullString(tx.BudgetID), tx.Notes, tx.Cleared,
-		time.Now().UTC().Format(time.RFC3339Nano), tx.ID)
+		time.Now().UTC().Format(time.RFC3339Nano), tx.ID, s.owner(ctx))
 }
 
 // ReplaceTransactionTags replaces the tag list of one journal line.
@@ -975,15 +1002,15 @@ func (s *Store) UpdateRecurrence(ctx context.Context, r domain.Recurrence) (doma
 	if r.RepeatEvery <= 0 {
 		r.RepeatEvery = 1
 	}
-	err := s.exec(ctx, `UPDATE recurrences SET name=?,type=?,source_id=?,target_id=?,amount=?,currency=?,description=?,category_id=?,start_date=?,interval_days=?,next_date=?,active=?,repeat_type=?,repeat_every=?,repeat_until=?,remaining_repetitions=? WHERE id=?`,
+	err := s.exec(ctx, `UPDATE recurrences SET name=?,type=?,source_id=?,target_id=?,amount=?,currency=?,description=?,category_id=?,start_date=?,interval_days=?,next_date=?,active=?,repeat_type=?,repeat_every=?,repeat_until=?,remaining_repetitions=? WHERE id=? AND owner_id=?`,
 		r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description, nullString(r.CategoryID),
 		r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active,
-		r.RepeatType, r.RepeatEvery, nullTime(r.RepeatUntil), r.RemainingRepetitions, r.ID)
+		r.RepeatType, r.RepeatEvery, nullTime(r.RepeatUntil), r.RemainingRepetitions, r.ID, s.owner(ctx))
 	return r, err
 }
 
 func (s *Store) DeleteRecurrence(ctx context.Context, id string) error {
-	return s.exec(ctx, `DELETE FROM recurrences WHERE id=?`, id)
+	return s.exec(ctx, `DELETE FROM recurrences WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }
 
 func (s *Store) UpsertExchangeRate(ctx context.Context, in domain.ExchangeRate) (domain.ExchangeRate, error) {
@@ -1056,13 +1083,13 @@ func (s *Store) CreateAttachment(ctx context.Context, a domain.Attachment, stora
 		return domain.Attachment{}, errors.New("object_type, object_id and filename are required")
 	}
 	a.CreatedAt = time.Now().UTC()
-	err := s.exec(ctx, `INSERT INTO attachments(id,object_type,object_id,filename,content_type,size,storage_path,created_at) VALUES (?,?,?,?,?,?,?,?)`,
-		a.ID, a.ObjectType, a.ObjectID, a.Filename, a.ContentType, a.Size, storagePath, a.CreatedAt.Format(time.RFC3339Nano))
+	err := s.exec(ctx, `INSERT INTO attachments(id,owner_id,object_type,object_id,filename,content_type,size,storage_path,created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+		a.ID, s.owner(ctx), a.ObjectType, a.ObjectID, a.Filename, a.ContentType, a.Size, storagePath, a.CreatedAt.Format(time.RFC3339Nano))
 	return a, err
 }
 
 func (s *Store) ListAttachments(ctx context.Context, objectType, objectID string) ([]domain.Attachment, error) {
-	rows, err := s.query(ctx, `SELECT id,object_type,object_id,filename,content_type,size,created_at FROM attachments WHERE object_type=? AND object_id=? ORDER BY created_at DESC`, objectType, objectID)
+	rows, err := s.query(ctx, `SELECT id,object_type,object_id,filename,content_type,size,created_at FROM attachments WHERE object_type=? AND object_id=? AND owner_id=? ORDER BY created_at DESC`, objectType, objectID, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -1083,7 +1110,7 @@ func (s *Store) ListAttachments(ctx context.Context, objectType, objectID string
 func (s *Store) GetAttachment(ctx context.Context, id string) (domain.Attachment, string, error) {
 	var a domain.Attachment
 	var storagePath, created string
-	err := s.queryRow(ctx, `SELECT id,object_type,object_id,filename,content_type,size,storage_path,created_at FROM attachments WHERE id=?`, id).
+	err := s.queryRow(ctx, `SELECT id,object_type,object_id,filename,content_type,size,storage_path,created_at FROM attachments WHERE id=? AND owner_id=?`, id, s.owner(ctx)).
 		Scan(&a.ID, &a.ObjectType, &a.ObjectID, &a.Filename, &a.ContentType, &a.Size, &storagePath, &created)
 	if err != nil {
 		return domain.Attachment{}, "", err
@@ -1097,7 +1124,7 @@ func (s *Store) DeleteAttachment(ctx context.Context, id string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	return path, s.exec(ctx, `DELETE FROM attachments WHERE id=?`, id)
+	return path, s.exec(ctx, `DELETE FROM attachments WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }
 
 func (s *Store) RestoreTransaction(ctx context.Context, id string) error {
@@ -1105,7 +1132,7 @@ func (s *Store) RestoreTransaction(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=NULL,updated_at=? WHERE group_id=? AND deleted_at IS NOT NULL`, time.Now().UTC().Format(time.RFC3339Nano), tx.GroupID); err != nil {
+	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=NULL,updated_at=? WHERE group_id=? AND owner_id=? AND deleted_at IS NOT NULL`, time.Now().UTC().Format(time.RFC3339Nano), tx.GroupID, s.owner(ctx)); err != nil {
 		return err
 	}
 	// Reapply the same balance deltas as transaction creation, once per group.
@@ -1131,7 +1158,7 @@ func (s *Store) listTransactionsByDeletedState(ctx context.Context, deleted bool
 	if deleted {
 		comparison = "IS NOT NULL"
 	}
-	rows, err := s.query(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at,deleted_at FROM transactions WHERE deleted_at `+comparison+` ORDER BY tx_date DESC, created_at DESC`)
+	rows, err := s.query(ctx, `SELECT id,group_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,recurrence_id,created_at,updated_at,deleted_at FROM transactions WHERE deleted_at `+comparison+` AND owner_id=? ORDER BY tx_date DESC, created_at DESC`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -1190,21 +1217,21 @@ func (s *Store) CreateRuleGroup(ctx context.Context, g domain.RuleGroup) (domain
 	if g.ID == "" {
 		g.ID = uuid.NewString()
 	}
-	err := s.exec(ctx, `INSERT INTO rule_groups(id,name,description,active) VALUES (?,?,?,?)`, g.ID, g.Name, g.Description, g.Active)
+	err := s.exec(ctx, `INSERT INTO rule_groups(id,owner_id,name,description,active) VALUES (?,?,?,?,?)`, g.ID, s.owner(ctx), g.Name, g.Description, g.Active)
 	return g, err
 }
 
 func (s *Store) UpdateRuleGroup(ctx context.Context, g domain.RuleGroup) (domain.RuleGroup, error) {
-	err := s.exec(ctx, `UPDATE rule_groups SET name=?,description=?,active=? WHERE id=?`, g.Name, g.Description, g.Active, g.ID)
+	err := s.exec(ctx, `UPDATE rule_groups SET name=?,description=?,active=? WHERE id=? AND owner_id=?`, g.Name, g.Description, g.Active, g.ID, s.owner(ctx))
 	return g, err
 }
 
 func (s *Store) DeleteRuleGroup(ctx context.Context, id string) error {
-	return s.exec(ctx, `DELETE FROM rule_groups WHERE id=?`, id)
+	return s.exec(ctx, `DELETE FROM rule_groups WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }
 
 func (s *Store) ListRuleGroups(ctx context.Context) ([]domain.RuleGroup, error) {
-	rows, err := s.query(ctx, `SELECT id,name,description,active FROM rule_groups ORDER BY name`)
+	rows, err := s.query(ctx, `SELECT id,name,description,active FROM rule_groups WHERE owner_id=? ORDER BY name`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
