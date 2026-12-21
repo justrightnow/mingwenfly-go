@@ -306,6 +306,9 @@ func TestTransactionMetadataPersistence(t *testing.T) {
 
 func TestPiggyBankAndAuditLog(t *testing.T) {
 	s, st := newTestServer(t)
+	if w := request(t, s.Router(), http.MethodPost, "/api/v1/accounts", `{"name":"audit wallet","type":"asset","currency":"CNY"}`); w.Code != 201 {
+		t.Fatalf("create audited account: %d %s", w.Code, w.Body.String())
+	}
 	account := createTestAccount(t, st, "savings")
 	created := request(t, s.Router(), http.MethodPost, "/api/v1/piggy-banks", `{"name":"new laptop","account_id":"`+account.ID+`","currency":"CNY","target_amount":"5000.00"}`)
 	if created.Code != 201 {
@@ -337,8 +340,13 @@ func TestPiggyBankAndAuditLog(t *testing.T) {
 		t.Fatalf("create transaction: %d %s", w.Code, w.Body.String())
 	}
 	audit := request(t, s.Router(), http.MethodGet, "/api/v1/audit-log", "")
-	if audit.Code != 200 || !strings.Contains(audit.Body.String(), "transaction.created") {
+	if audit.Code != 200 {
 		t.Fatalf("audit log: %d %s", audit.Code, audit.Body.String())
+	}
+	for _, action := range []string{"account.created", "piggy_bank.created", "piggy_bank.deposited", "transaction.created"} {
+		if !strings.Contains(audit.Body.String(), action) {
+			t.Fatalf("audit log missing %s: %s", action, audit.Body.String())
+		}
 	}
 }
 

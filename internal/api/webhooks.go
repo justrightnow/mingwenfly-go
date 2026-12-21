@@ -208,6 +208,7 @@ func (s *Server) createWebhook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.audit(r, "webhook.created", "webhook", out.ID, out.Name)
 	writeJSON(w, http.StatusCreated, out)
 }
 
@@ -247,14 +248,17 @@ func (s *Server) updateWebhook(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.audit(r, "webhook.updated", "webhook", out.ID, out.Name)
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) deleteWebhook(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.DeleteWebhook(r.Context(), chi.URLParam(r, "id")); err != nil {
+	id := chi.URLParam(r, "id")
+	if err := s.store.DeleteWebhook(r.Context(), id); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.audit(r, "webhook.deleted", "webhook", id, "")
 	w.WriteHeader(http.StatusNoContent)
 }
 

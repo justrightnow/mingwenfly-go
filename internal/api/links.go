@@ -60,6 +60,7 @@ func (s *Server) createTransactionLink(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.audit(r, "transaction_link.created", "transaction_link", link.ID, link.LinkType)
 	writeJSON(w, http.StatusCreated, link)
 }
 
@@ -113,5 +114,6 @@ func (s *Server) deleteTransactionLink(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.audit(r, "transaction_link.deleted", "transaction_link", id, "")
 	w.WriteHeader(http.StatusNoContent)
 }
