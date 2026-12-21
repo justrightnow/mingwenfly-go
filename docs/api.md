@@ -18,8 +18,8 @@ Base path: `/api/v1`
 +- `POST /transfers` — account-to-account transfer with insufficient-funds check
 - `POST /transactions/import` — import CSV rows; creates two balanced journal lines per row
 - `GET /transactions/export` — export journal lines as CSV
-- `POST /rules`, `GET /rules`, `PUT /rules/{id}`, `DELETE /rules/{id}`, `POST /rules/test`
-- `POST /rule-groups`, `GET /rule-groups`
+- `POST /rules`, `GET /rules`, `GET /rules/{id}`, `PUT /rules/{id}`, `DELETE /rules/{id}`, `POST /rules/test`, `POST /rules/run` (`rule_id`, `dry_run`)
+- `POST /rule-groups`, `GET /rule-groups`, `PUT /rule-groups/{id}`, `DELETE /rule-groups/{id}`
 - `POST /recurrences`, `GET /recurrences`, `PUT /recurrences/{id}`, `DELETE /recurrences/{id}`, `POST /recurrences/{id}/run`
 - `POST /piggy-banks`, `GET /piggy-banks`, `POST /piggy-banks/{id}/deposit`, `POST /piggy-banks/{id}/withdraw`
 - `GET /audit-log`

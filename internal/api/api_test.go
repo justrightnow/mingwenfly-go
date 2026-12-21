@@ -690,3 +690,78 @@ func TestBudgetUsageReportAndValidation(t *testing.T) {
 		t.Fatalf("partial budget update: %d %s", off.Code, off.Body.String())
 	}
 }
+
+func TestRuleEngineTriggersGroupsAndRun(t *testing.T) {
+	s, st := newTestServer(t)
+	h := s.Router()
+	src := createTestAccount(t, st, "wallet")
+	expense := createTestAccount(t, st, "shop")
+	cat := request(t, h, http.MethodPost, "/api/v1/categories", `{"name":"coffee"}`)
+	var category domain.Category
+	if err := json.Unmarshal(cat.Body.Bytes(), &category); err != nil {
+		t.Fatal(err)
+	}
+	group := request(t, h, http.MethodPost, "/api/v1/rule-groups", `{"name":"daily"}`)
+	var rg domain.RuleGroup
+	if err := json.Unmarshal(group.Body.Bytes(), &rg); err != nil {
+		t.Fatal(err)
+	}
+
+	// Existing transaction created before the rule should be updated by /rules/run.
+	pre := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + expense.ID + `","amount":"9.50","currency":"CNY","description":"coffee beans","date":"2026-03-05T00:00:00Z"}`
+	if w := request(t, h, http.MethodPost, "/api/v1/transactions", pre); w.Code != 201 {
+		t.Fatalf("pre tx: %d %s", w.Code, w.Body.String())
+	}
+	ruleBody := `{"name":"coffee","rule_group_id":"` + rg.ID + `","triggers":[{"field":"description","operator":"contains","value":"coffee"},{"field":"amount","operator":"greater_than","value":"5"}],"actions":[{"field":"category_id","value":"` + category.ID + `"},{"field":"add_tag","value":"morning"}]}`
+	created := request(t, h, http.MethodPost, "/api/v1/rules", ruleBody)
+	if created.Code != 201 || !strings.Contains(created.Body.String(), `"triggers"`) || !strings.Contains(created.Body.String(), `"actions"`) {
+		t.Fatalf("create rule: %d %s", created.Code, created.Body.String())
+	}
+	var rule domain.Rule
+	if err := json.Unmarshal(created.Body.Bytes(), &rule); err != nil {
+		t.Fatal(err)
+	}
+
+	dry := request(t, h, http.MethodPost, "/api/v1/rules/run?dry_run=true", `{"rule_id":"`+rule.ID+`"}`)
+	if dry.Code != 200 || !strings.Contains(dry.Body.String(), `"matched_groups":1`) || !strings.Contains(dry.Body.String(), `"updated_groups":0`) {
+		t.Fatalf("dry run: %d %s", dry.Code, dry.Body.String())
+	}
+	run := request(t, h, http.MethodPost, "/api/v1/rules/run", `{"rule_id":"`+rule.ID+`"}`)
+	if run.Code != 200 || !strings.Contains(run.Body.String(), `"updated_groups":1`) || !strings.Contains(run.Body.String(), `"updated_lines":2`) {
+		t.Fatalf("run rules: %d %s", run.Code, run.Body.String())
+	}
+	txs, _ := st.ListTransactions(context.Background())
+	for _, tx := range txs {
+		if tx.CategoryID != category.ID || len(tx.TagIDs) != 1 || tx.TagIDs[0] != "morning" {
+			t.Fatalf("rule not persisted: %+v", tx)
+		}
+	}
+
+	// New transaction matching the rule gets the category automatically.
+	post := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + expense.ID + `","amount":"7.00","currency":"CNY","description":"coffee to go"}`
+	if w := request(t, h, http.MethodPost, "/api/v1/transactions", post); w.Code != 201 {
+		t.Fatalf("post tx: %d %s", w.Code, w.Body.String())
+	}
+	txs, _ = st.ListTransactions(context.Background())
+	if txs[0].CategoryID != category.ID {
+		t.Fatalf("rule not applied on create: %+v", txs[0])
+	}
+
+	// Disabling the group skips its rules on new transactions.
+	if w := request(t, h, http.MethodPut, "/api/v1/rule-groups/"+rg.ID, `{"name":"daily","active":false}`); w.Code != 200 {
+		t.Fatalf("disable group: %d %s", w.Code, w.Body.String())
+	}
+	post2 := `{"type":"withdrawal","source_id":"` + src.ID + `","target_id":"` + expense.ID + `","amount":"8.00","currency":"CNY","description":"coffee again"}`
+	if w := request(t, h, http.MethodPost, "/api/v1/transactions", post2); w.Code != 201 {
+		t.Fatalf("post tx 2: %d %s", w.Code, w.Body.String())
+	}
+	txs, _ = st.ListTransactions(context.Background())
+	if txs[0].CategoryID == category.ID {
+		t.Fatalf("inactive group rule should not apply: %+v", txs[0])
+	}
+
+	test := request(t, h, http.MethodPost, "/api/v1/rules/test", `{"rule":{"name":"t","field":"description","operator":"contains","value":"tea","action_field":"description","action_value":"drink","enabled":true},"transaction":{"id":"x","description":"iced tea"}}`)
+	if test.Code != 200 || !strings.Contains(test.Body.String(), `"drink"`) {
+		t.Fatalf("test rule: %d %s", test.Code, test.Body.String())
+	}
+}

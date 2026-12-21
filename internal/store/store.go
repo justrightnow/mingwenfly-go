@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -101,6 +102,11 @@ func (s *Store) migrate(ctx context.Context) error {
 	}{
 		{"budgets", "active", "INTEGER NOT NULL DEFAULT 1"},
 		{"budgets", "notes", "TEXT NOT NULL DEFAULT ''"},
+		{"rules", "rule_group_id", "TEXT"},
+		{"rules", "stop_processing", "INTEGER NOT NULL DEFAULT 0"},
+		{"rules", "any_trigger", "INTEGER NOT NULL DEFAULT 0"},
+		{"rules", "triggers_json", "TEXT NOT NULL DEFAULT ''"},
+		{"rules", "actions_json", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.column, c.ddl); err != nil {
@@ -692,6 +698,29 @@ func (s *Store) ListAuditEntries(ctx context.Context) ([]domain.AuditEntry, erro
 	return out, rows.Err()
 }
 
+func ruleJSON(r domain.Rule) (triggers, actions string) {
+	if len(r.Triggers) > 0 {
+		if raw, err := json.Marshal(r.Triggers); err == nil {
+			triggers = string(raw)
+		}
+	}
+	if len(r.Actions) > 0 {
+		if raw, err := json.Marshal(r.Actions); err == nil {
+			actions = string(raw)
+		}
+	}
+	return triggers, actions
+}
+
+func decodeRuleJSON(r *domain.Rule, triggers, actions string) {
+	if triggers != "" {
+		_ = json.Unmarshal([]byte(triggers), &r.Triggers)
+	}
+	if actions != "" {
+		_ = json.Unmarshal([]byte(actions), &r.Actions)
+	}
+}
+
 func (s *Store) CreateRule(ctx context.Context, r domain.Rule) (domain.Rule, error) {
 	if r.ID == "" {
 		r.ID = uuid.NewString()
@@ -699,13 +728,32 @@ func (s *Store) CreateRule(ctx context.Context, r domain.Rule) (domain.Rule, err
 	if r.Priority == 0 {
 		r.Priority = 100
 	}
-	err := s.exec(ctx, `INSERT INTO rules(id,name,field,operator,value,action_field,action_value,enabled,priority) VALUES (?,?,?,?,?,?,?,?,?)`,
-		r.ID, r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority)
+	triggers, actions := ruleJSON(r)
+	err := s.exec(ctx, `INSERT INTO rules(id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority,
+		nullString(r.RuleGroupID), r.StopProcessing, r.AnyTrigger, triggers, actions)
 	return r, err
 }
 
+func (s *Store) GetRule(ctx context.Context, id string) (domain.Rule, error) {
+	row := s.queryRow(ctx, `SELECT id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json FROM rules WHERE id=?`, id)
+	var r domain.Rule
+	var enabled, stop, any int
+	var group sql.NullString
+	var triggers, actions string
+	if err := row.Scan(&r.ID, &r.Name, &r.Field, &r.Operator, &r.Value, &r.ActionField, &r.ActionValue, &enabled, &r.Priority, &group, &stop, &any, &triggers, &actions); err != nil {
+		return domain.Rule{}, err
+	}
+	r.Enabled = enabled != 0
+	r.StopProcessing = stop != 0
+	r.AnyTrigger = any != 0
+	r.RuleGroupID = group.String
+	decodeRuleJSON(&r, triggers, actions)
+	return r, nil
+}
+
 func (s *Store) ListRules(ctx context.Context) ([]domain.Rule, error) {
-	rows, err := s.query(ctx, `SELECT id,name,field,operator,value,action_field,action_value,enabled,priority FROM rules ORDER BY priority,id`)
+	rows, err := s.query(ctx, `SELECT id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json FROM rules ORDER BY priority,id`)
 	if err != nil {
 		return nil, err
 	}
@@ -713,11 +761,17 @@ func (s *Store) ListRules(ctx context.Context) ([]domain.Rule, error) {
 	var out []domain.Rule
 	for rows.Next() {
 		var r domain.Rule
-		var enabled int
-		if err := rows.Scan(&r.ID, &r.Name, &r.Field, &r.Operator, &r.Value, &r.ActionField, &r.ActionValue, &enabled, &r.Priority); err != nil {
+		var enabled, stop, any int
+		var group sql.NullString
+		var triggers, actions string
+		if err := rows.Scan(&r.ID, &r.Name, &r.Field, &r.Operator, &r.Value, &r.ActionField, &r.ActionValue, &enabled, &r.Priority, &group, &stop, &any, &triggers, &actions); err != nil {
 			return nil, err
 		}
 		r.Enabled = enabled != 0
+		r.StopProcessing = stop != 0
+		r.AnyTrigger = any != 0
+		r.RuleGroupID = group.String
+		decodeRuleJSON(&r, triggers, actions)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -843,13 +897,35 @@ func (s *Store) UpdateRule(ctx context.Context, r domain.Rule) (domain.Rule, err
 	if r.Priority == 0 {
 		r.Priority = 100
 	}
-	err := s.exec(ctx, `UPDATE rules SET name=?,field=?,operator=?,value=?,action_field=?,action_value=?,enabled=?,priority=? WHERE id=?`,
-		r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority, r.ID)
+	triggers, actions := ruleJSON(r)
+	err := s.exec(ctx, `UPDATE rules SET name=?,field=?,operator=?,value=?,action_field=?,action_value=?,enabled=?,priority=?,rule_group_id=?,stop_processing=?,any_trigger=?,triggers_json=?,actions_json=? WHERE id=?`,
+		r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority,
+		nullString(r.RuleGroupID), r.StopProcessing, r.AnyTrigger, triggers, actions, r.ID)
 	return r, err
 }
 
 func (s *Store) DeleteRule(ctx context.Context, id string) error {
 	return s.exec(ctx, `DELETE FROM rules WHERE id=?`, id)
+}
+
+// UpdateTransactionMetadata persists rule-mutable fields for one journal line.
+func (s *Store) UpdateTransactionMetadata(ctx context.Context, tx domain.Transaction) error {
+	return s.exec(ctx, `UPDATE transactions SET description=?,category_id=?,budget_id=?,notes=?,cleared=?,updated_at=? WHERE id=?`,
+		tx.Description, nullString(tx.CategoryID), nullString(tx.BudgetID), tx.Notes, tx.Cleared,
+		time.Now().UTC().Format(time.RFC3339Nano), tx.ID)
+}
+
+// ReplaceTransactionTags replaces the tag list of one journal line.
+func (s *Store) ReplaceTransactionTags(ctx context.Context, txID string, tagIDs []string) error {
+	if err := s.exec(ctx, `DELETE FROM transaction_tags WHERE transaction_id=?`, txID); err != nil {
+		return err
+	}
+	for _, tagID := range tagIDs {
+		if err := s.exec(ctx, `INSERT INTO transaction_tags(transaction_id,tag_id) VALUES (?,?) ON CONFLICT DO NOTHING`, txID, tagID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) UpdateRecurrence(ctx context.Context, r domain.Recurrence) (domain.Recurrence, error) {
@@ -1072,6 +1148,15 @@ func (s *Store) CreateRuleGroup(ctx context.Context, g domain.RuleGroup) (domain
 	}
 	err := s.exec(ctx, `INSERT INTO rule_groups(id,name,description,active) VALUES (?,?,?,?)`, g.ID, g.Name, g.Description, g.Active)
 	return g, err
+}
+
+func (s *Store) UpdateRuleGroup(ctx context.Context, g domain.RuleGroup) (domain.RuleGroup, error) {
+	err := s.exec(ctx, `UPDATE rule_groups SET name=?,description=?,active=? WHERE id=?`, g.Name, g.Description, g.Active, g.ID)
+	return g, err
+}
+
+func (s *Store) DeleteRuleGroup(ctx context.Context, id string) error {
+	return s.exec(ctx, `DELETE FROM rule_groups WHERE id=?`, id)
 }
 
 func (s *Store) ListRuleGroups(ctx context.Context) ([]domain.RuleGroup, error) {

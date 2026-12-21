@@ -134,11 +134,15 @@ func (s *Server) Router() http.Handler {
 		r.Post("/transactions/{id}/restore", s.restoreTransaction)
 		r.Post("/rules", s.createRule)
 		r.Get("/rules", s.listRules)
+		r.Post("/rules/run", s.runRules)
+		r.Post("/rules/test", s.testRule)
+		r.Get("/rules/{id}", s.getRule)
 		r.Put("/rules/{id}", s.updateRule)
 		r.Delete("/rules/{id}", s.deleteRule)
-		r.Post("/rules/test", s.testRule)
 		r.Post("/rule-groups", s.createRuleGroup)
 		r.Get("/rule-groups", s.listRuleGroups)
+		r.Put("/rule-groups/{id}", s.updateRuleGroup)
+		r.Delete("/rule-groups/{id}", s.deleteRuleGroup)
 		r.Post("/recurrences", s.createRecurrence)
 		r.Get("/recurrences", s.listRecurrences)
 		r.Put("/recurrences/{id}", s.updateRecurrence)
@@ -710,14 +714,130 @@ func (s *Server) deleteBudget(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) updateRule(w http.ResponseWriter, r *http.Request) {
-	var in domain.Rule
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Field == "" || in.Operator == "" || in.ActionField == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("name, field, operator and action_field are required"))
+type ruleRequest struct {
+	Name           string               `json:"name"`
+	Field          string               `json:"field"`
+	Operator       string               `json:"operator"`
+	Value          string               `json:"value"`
+	ActionField    string               `json:"action_field"`
+	ActionValue    string               `json:"action_value"`
+	Enabled        *bool                `json:"enabled"`
+	Priority       int                  `json:"priority"`
+	RuleGroupID    string               `json:"rule_group_id"`
+	StopProcessing bool                 `json:"stop_processing"`
+	AnyTrigger     bool                 `json:"any_trigger"`
+	Triggers       []domain.RuleTrigger `json:"triggers"`
+	Actions        []domain.RuleAction  `json:"actions"`
+}
+
+func (in ruleRequest) toRule(base domain.Rule) domain.Rule {
+	out := base
+	if in.Name != "" {
+		out.Name = strings.TrimSpace(in.Name)
+	}
+	if in.Field != "" || in.Operator != "" || in.Value != "" {
+		out.Field, out.Operator, out.Value = in.Field, in.Operator, in.Value
+	}
+	if in.ActionField != "" || in.ActionValue != "" {
+		out.ActionField, out.ActionValue = in.ActionField, in.ActionValue
+	}
+	if in.Enabled != nil {
+		out.Enabled = *in.Enabled
+	}
+	if in.Priority != 0 {
+		out.Priority = in.Priority
+	}
+	if in.RuleGroupID != "" {
+		out.RuleGroupID = in.RuleGroupID
+	}
+	if in.StopProcessing {
+		out.StopProcessing = true
+	}
+	if in.AnyTrigger {
+		out.AnyTrigger = true
+	}
+	if len(in.Triggers) > 0 {
+		out.Triggers = in.Triggers
+	}
+	if len(in.Actions) > 0 {
+		out.Actions = in.Actions
+	}
+	return rules.Normalize(out)
+}
+
+func (s *Server) validateRuleGroup(ctx context.Context, groupID string) error {
+	if groupID == "" {
+		return nil
+	}
+	groups, err := s.store.ListRuleGroups(ctx)
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if g.ID == groupID {
+			return nil
+		}
+	}
+	return errors.New("rule_group_id does not exist")
+}
+
+func (s *Server) activeRules(ctx context.Context) ([]domain.Rule, error) {
+	ruleList, err := s.store.ListRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := s.store.ListRuleGroups(ctx)
+	if err != nil {
+		return ruleList, nil
+	}
+	inactive := make(map[string]bool)
+	for _, g := range groups {
+		if !g.Active {
+			inactive[g.ID] = true
+		}
+	}
+	out := make([]domain.Rule, 0, len(ruleList))
+	for _, r := range ruleList {
+		if r.RuleGroupID != "" && inactive[r.RuleGroupID] {
+			continue
+		}
+		out = append(out, rules.Normalize(r))
+	}
+	return out, nil
+}
+
+func (s *Server) getRule(w http.ResponseWriter, r *http.Request) {
+	out, err := s.store.GetRule(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	in.ID = chi.URLParam(r, "id")
-	out, err := s.store.UpdateRule(r.Context(), in)
+	writeJSON(w, http.StatusOK, rules.Normalize(out))
+}
+
+func (s *Server) updateRule(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	current, err := s.store.GetRule(r.Context(), id)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	var in ruleRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	next := in.toRule(current)
+	next.ID = id
+	if err := s.validateRuleGroup(r.Context(), next.RuleGroupID); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := rules.Validate(next); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	out, err := s.store.UpdateRule(r.Context(), next)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -1104,7 +1224,7 @@ func (s *Server) createTransactionInternal(ctx context.Context, in createTransac
 		BudgetID: in.BudgetID, TagIDs: in.TagIDs, ExternalID: in.ExternalID, Notes: in.Notes,
 		PiggyBankID: in.PiggyBankID, Cleared: in.Cleared, RecurrenceID: in.RecurrenceID, CreatedAt: now,
 	}
-	ruleList, _ := s.store.ListRules(ctx)
+	ruleList, _ := s.activeRules(ctx)
 	left = rules.Apply(left, ruleList)
 	right := left
 	right.ID = uuid.NewString()
@@ -1335,6 +1455,29 @@ func (s *Server) listRuleGroups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) updateRuleGroup(w http.ResponseWriter, r *http.Request) {
+	var in domain.RuleGroup
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name is required"))
+		return
+	}
+	in.ID = chi.URLParam(r, "id")
+	out, err := s.store.UpdateRuleGroup(r.Context(), in)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) deleteRuleGroup(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteRuleGroup(r.Context(), chi.URLParam(r, "id")); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {
@@ -1628,25 +1771,38 @@ func (s *Server) exportTransactions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createRule(w http.ResponseWriter, r *http.Request) {
-	var in domain.Rule
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Field == "" || in.Operator == "" || in.ActionField == "" {
-		writeErr(w, 400, errors.New("name, field, operator and action_field are required"))
+	var in ruleRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, err)
 		return
 	}
-	in.Enabled = true
-	out, err := s.store.CreateRule(r.Context(), in)
+	base := domain.Rule{Enabled: true}
+	rule := in.toRule(base)
+	if err := s.validateRuleGroup(r.Context(), rule.RuleGroupID); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := rules.Validate(rule); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	out, err := s.store.CreateRule(r.Context(), rule)
 	if err != nil {
 		writeErr(w, 500, err)
 		return
 	}
-	writeJSON(w, 201, out)
+	writeJSON(w, 201, rules.Normalize(out))
 }
 
 func (s *Server) listRules(w http.ResponseWriter, r *http.Request) {
-	out, err := s.store.ListRules(r.Context())
+	items, err := s.store.ListRules(r.Context())
 	if err != nil {
 		writeErr(w, 500, err)
 		return
+	}
+	out := make([]domain.Rule, 0, len(items))
+	for _, item := range items {
+		out = append(out, rules.Normalize(item))
 	}
 	writeJSON(w, 200, out)
 }
@@ -1660,7 +1816,131 @@ func (s *Server) testRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
+	if err := rules.Validate(in.Rule); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
 	writeJSON(w, 200, rules.Apply(in.TX, []domain.Rule{in.Rule}))
+}
+
+func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RuleID string `json:"rule_id"`
+		DryRun bool   `json:"dry_run"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&in)
+	}
+	if r.URL.Query().Get("dry_run") == "true" {
+		in.DryRun = true
+	}
+	if r.URL.Query().Get("rule_id") != "" {
+		in.RuleID = r.URL.Query().Get("rule_id")
+	}
+
+	var ruleList []domain.Rule
+	if in.RuleID != "" {
+		rule, err := s.store.GetRule(r.Context(), in.RuleID)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, err)
+			return
+		}
+		ruleList = []domain.Rule{rules.Normalize(rule)}
+	} else {
+		var err error
+		ruleList, err = s.activeRules(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	txs, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	groups := make(map[string][]domain.Transaction)
+	order := make([]string, 0)
+	for _, tx := range txs {
+		if _, ok := groups[tx.GroupID]; !ok {
+			order = append(order, tx.GroupID)
+		}
+		groups[tx.GroupID] = append(groups[tx.GroupID], tx)
+	}
+	type change struct {
+		GroupID    string   `json:"group_id"`
+		Before     string   `json:"before_description"`
+		After      string   `json:"after_description"`
+		CategoryID string   `json:"category_id"`
+		BudgetID   string   `json:"budget_id"`
+		TagIDs     []string `json:"tag_ids,omitempty"`
+		Cleared    bool     `json:"cleared"`
+	}
+	changes := make([]change, 0)
+	updatedGroups := 0
+	updatedLines := 0
+	for _, groupID := range order {
+		lines := groups[groupID]
+		primary := lines[0]
+		updated := rules.Apply(primary, ruleList)
+		changed := updated.Description != primary.Description ||
+			updated.CategoryID != primary.CategoryID ||
+			updated.BudgetID != primary.BudgetID ||
+			updated.Notes != primary.Notes ||
+			updated.Cleared != primary.Cleared ||
+			!sameTags(updated.TagIDs, primary.TagIDs)
+		if !changed {
+			continue
+		}
+		changes = append(changes, change{
+			GroupID: groupID, Before: primary.Description, After: updated.Description,
+			CategoryID: updated.CategoryID, BudgetID: updated.BudgetID, TagIDs: updated.TagIDs, Cleared: updated.Cleared,
+		})
+		if in.DryRun {
+			continue
+		}
+		for _, line := range lines {
+			line.Description = updated.Description
+			line.CategoryID = updated.CategoryID
+			line.BudgetID = updated.BudgetID
+			line.Notes = updated.Notes
+			line.Cleared = updated.Cleared
+			line.TagIDs = append([]string(nil), updated.TagIDs...)
+			if err := s.store.UpdateTransactionMetadata(r.Context(), line); err != nil {
+				writeErr(w, http.StatusInternalServerError, err)
+				return
+			}
+			if err := s.store.ReplaceTransactionTags(r.Context(), line.ID, line.TagIDs); err != nil {
+				writeErr(w, http.StatusInternalServerError, err)
+				return
+			}
+			updatedLines++
+		}
+		updatedGroups++
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"dry_run":        in.DryRun,
+		"matched_groups": len(changes),
+		"updated_groups": updatedGroups,
+		"updated_lines":  updatedLines,
+		"changes":        changes,
+	})
+}
+
+func sameTags(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]bool, len(a))
+	for _, v := range a {
+		set[v] = true
+	}
+	for _, v := range b {
+		if !set[v] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) createRecurrence(w http.ResponseWriter, r *http.Request) {

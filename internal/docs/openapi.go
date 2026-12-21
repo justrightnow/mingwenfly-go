@@ -58,6 +58,12 @@ func Handler() http.Handler {
 				"get":  operation("ListRules", "List transaction rules", "array"),
 				"post": operation("CreateRule", "Create a transaction rule", "object"),
 			},
+			"/api/v1/rules/run": map[string]any{
+				"post": operation("RunRules", "Apply rules to existing transactions (supports dry_run)", "object"),
+			},
+			"/api/v1/rules/test": map[string]any{
+				"post": operation("TestRule", "Preview a rule against one transaction", "object"),
+			},
 			"/api/v1/recurrences": map[string]any{
 				"get":  operation("ListRecurrences", "List recurring templates", "array"),
 				"post": operation("CreateRecurrence", "Create a recurring template", "object"),

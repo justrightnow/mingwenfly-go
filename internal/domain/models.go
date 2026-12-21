@@ -81,17 +81,37 @@ type BudgetLimit struct {
 	Notes     string    `json:"notes,omitempty"`
 }
 
-// Rule automatically changes a transaction field when a condition matches.
+// RuleTrigger is one condition of a rule.
+type RuleTrigger struct {
+	Field    string `json:"field"`
+	Operator string `json:"operator"`
+	Value    string `json:"value"`
+}
+
+// RuleAction is one mutation performed by a matching rule.
+type RuleAction struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+}
+
+// Rule automatically changes a transaction field when its triggers match.
+// Field/Operator/Value and ActionField/ActionValue remain the legacy single
+// trigger/action representation and mirror the first entry in Triggers/Actions.
 type Rule struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Field       string `json:"field"`
-	Operator    string `json:"operator"`
-	Value       string `json:"value"`
-	ActionField string `json:"action_field"`
-	ActionValue string `json:"action_value"`
-	Enabled     bool   `json:"enabled"`
-	Priority    int    `json:"priority"`
+	ID             string        `json:"id"`
+	Name           string        `json:"name"`
+	Field          string        `json:"field"`
+	Operator       string        `json:"operator"`
+	Value          string        `json:"value"`
+	ActionField    string        `json:"action_field"`
+	ActionValue    string        `json:"action_value"`
+	Enabled        bool          `json:"enabled"`
+	Priority       int           `json:"priority"`
+	RuleGroupID    string        `json:"rule_group_id,omitempty"`
+	StopProcessing bool          `json:"stop_processing"`
+	AnyTrigger     bool          `json:"any_trigger"`
+	Triggers       []RuleTrigger `json:"triggers,omitempty"`
+	Actions        []RuleAction  `json:"actions,omitempty"`
 }
 
 // Recurrence is a scheduled transaction template.

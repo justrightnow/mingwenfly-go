@@ -127,7 +127,12 @@ CREATE TABLE IF NOT EXISTS rules (
     action_field TEXT NOT NULL,
     action_value TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
-    priority INTEGER NOT NULL DEFAULT 100
+    priority INTEGER NOT NULL DEFAULT 100,
+    rule_group_id TEXT,
+    stop_processing INTEGER NOT NULL DEFAULT 0,
+    any_trigger INTEGER NOT NULL DEFAULT 0,
+    triggers_json TEXT NOT NULL DEFAULT '',
+    actions_json TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS recurrences (

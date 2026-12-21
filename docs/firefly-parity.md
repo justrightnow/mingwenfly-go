@@ -44,10 +44,11 @@ Status legend: ✅ implemented, 🟡 partial, ⬜ not yet implemented.
 
 ## 5. Rules engine
 
-- 🟡 Single trigger + single action rules
-- ⬜ Multiple triggers / actions, more operators (regex, comparison, date)
-- ⬜ Rule groups applied to rule evaluation
-- ⬜ Run rules against existing transactions
+- ✅ Multiple triggers and actions per rule (legacy single fields still supported)
+- ✅ Operators: equals, not_equals, contains, not_contains, starts_with, ends_with, regex, numeric comparisons, before/after, is_empty/is_not_empty
+- ✅ Actions: category, budget, description, notes, add/remove tag, cleared, stop_processing
+- ✅ Rule groups applied to rule evaluation (inactive groups skipped)
+- ✅ Run rules against existing transactions (`POST /rules/run`, dry-run supported)
 
 ## 6. Recurring transactions
 
