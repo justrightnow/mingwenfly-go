@@ -1,0 +1,95 @@
+package domain
+
+import (
+	"time"
+)
+
+// AccountType represents the primary account classes used by Firefly III.
+type AccountType string
+
+const (
+	AccountAsset     AccountType = "asset"
+	AccountCash      AccountType = "cash"
+	AccountExpense   AccountType = "expense"
+	AccountRevenue   AccountType = "revenue"
+	AccountLiability AccountType = "liability"
+)
+
+func (a AccountType) Valid() bool {
+	switch a {
+	case AccountAsset, AccountCash, AccountExpense, AccountRevenue, AccountLiability:
+		return true
+	default:
+		return false
+	}
+}
+
+// TransactionType represents supported money movements.
+type TransactionType string
+
+const (
+	TxWithdrawal TransactionType = "withdrawal"
+	TxDeposit    TransactionType = "deposit"
+	TxTransfer   TransactionType = "transfer"
+	TxOpening    TransactionType = "opening_balance"
+)
+
+func (t TransactionType) Valid() bool {
+	switch t {
+	case TxWithdrawal, TxDeposit, TxTransfer, TxOpening:
+		return true
+	default:
+		return false
+	}
+}
+
+// Account is a ledger account. Balance is stored as a decimal string in persistence.
+type Account struct {
+	ID              string      `json:"id"`
+	Name            string      `json:"name"`
+	Type            AccountType `json:"type"`
+	Currency        string      `json:"currency"`
+	InitialBalance  string      `json:"initial_balance"`
+	Balance         string      `json:"balance"`
+	IncludeNetWorth bool        `json:"include_net_worth"`
+	Active          bool        `json:"active"`
+	CreatedAt       time.Time   `json:"created_at"`
+}
+
+// Category groups transactions by purpose.
+type Category struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Tag is a flexible label attached to transactions.
+type Tag struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// BudgetLimit defines a spending cap for a date range.
+type BudgetLimit struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Amount    string    `json:"amount"`
+	Currency  string    `json:"currency"`
+	StartDate time.Time `json:"start_date"`
+	EndDate   time.Time `json:"end_date"`
+}
+
+// Transaction is one balanced journal line. A group of two lines forms a complete movement.
+type Transaction struct {
+	ID          string          `json:"id"`
+	GroupID     string          `json:"group_id"`
+	Type        TransactionType `json:"type"`
+	SourceID    string          `json:"source_id"`
+	TargetID    string          `json:"target_id"`
+	Amount      Money           `json:"amount"`
+	Description string          `json:"description"`
+	Date        time.Time       `json:"date"`
+	CategoryID  string          `json:"category_id,omitempty"`
+	TagIDs      []string        `json:"tag_ids,omitempty"`
+	BudgetID    string          `json:"budget_id,omitempty"`
+	CreatedAt   time.Time       `json:"created_at"`
+}

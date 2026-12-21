@@ -1,0 +1,7 @@
+.bin/
+bin/
+data/
+.env
+*.db
+*.out
+node_modules/

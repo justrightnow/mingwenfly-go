@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>mingwenfly-go</title>
+  <style>
+    :root{font-family:system-ui,sans-serif;color:#172033;background:#f6f8fb}
+    body{margin:0;padding:48px;max-width:860px;margin:auto}
+    h1{font-size:40px;margin-bottom:8px}
+    .tag{display:inline-block;padding:6px 12px;border-radius:999px;background:#e8f1ff;color:#1f5eb5;font-size:14px}
+    code,pre{background:#eef2f7;border-radius:8px;padding:2px 6px}
+    pre{padding:16px;overflow:auto}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:28px}
+    .card{background:#fff;border:1px solid #dfe6f0;border-radius:16px;padding:20px;box-shadow:0 8px 24px rgba(20,40,80,.06)}
+  </style>
+</head>
+<body>
+  <span class="tag">Early milestone</span>
+  <h1>mingwenfly-go</h1>
+  <p>A lightweight Go rewrite of Firefly III concepts. The REST API is ready for accounts, transactions, categories, tags and budgets.</p>
+  <div class="grid">
+    <div class="card"><h3>Health</h3><code>GET /healthz</code></div>
+    <div class="card"><h3>Accounts</h3><code>/api/v1/accounts</code></div>
+    <div class="card"><h3>Transactions</h3><code>/api/v1/transactions</code></div>
+    <div class="card"><h3>Summary</h3><code>/api/v1/reports/summary</code></div>
+  </div>
+  <h2>Quick start</h2>
+  <pre>curl http://localhost:8080/healthz</pre>
+</body>
+</html>
