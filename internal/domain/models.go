@@ -78,6 +78,36 @@ type BudgetLimit struct {
 	EndDate   time.Time `json:"end_date"`
 }
 
+// Rule automatically changes a transaction field when a condition matches.
+type Rule struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Field       string `json:"field"`
+	Operator    string `json:"operator"`
+	Value       string `json:"value"`
+	ActionField string `json:"action_field"`
+	ActionValue string `json:"action_value"`
+	Enabled     bool   `json:"enabled"`
+	Priority    int    `json:"priority"`
+}
+
+// Recurrence is a scheduled transaction template.
+type Recurrence struct {
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	Type         TransactionType `json:"type"`
+	SourceID     string          `json:"source_id"`
+	TargetID     string          `json:"target_id"`
+	Amount       string          `json:"amount"`
+	Currency     string          `json:"currency"`
+	Description  string          `json:"description"`
+	CategoryID   string          `json:"category_id,omitempty"`
+	StartDate    time.Time       `json:"start_date"`
+	IntervalDays int             `json:"interval_days"`
+	NextDate     time.Time       `json:"next_date"`
+	Active       bool            `json:"active"`
+}
+
 // Transaction is one balanced journal line. A group of two lines forms a complete movement.
 type Transaction struct {
 	ID          string          `json:"id"`

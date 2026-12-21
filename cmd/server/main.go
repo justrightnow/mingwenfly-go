@@ -13,6 +13,7 @@ import (
 
 	"github.com/justrightnow/mingwenfly-go/internal/api"
 	"github.com/justrightnow/mingwenfly-go/internal/config"
+	"github.com/justrightnow/mingwenfly-go/internal/notify"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
 
@@ -27,9 +28,14 @@ func main() {
 	}
 	defer st.Close()
 
+	apiServer := api.New(st).
+		WithWebhook(&notify.Webhook{URL: cfg.WebhookURL, Secret: cfg.WebhookSecret}).
+		WithBootstrapAuth(cfg.BootstrapEmail, cfg.BootstrapPassword)
+	st.RequireAuth(cfg.BootstrapEmail != "" && cfg.BootstrapPassword != "")
+
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           api.New(st).Router(),
+		Handler:           apiServer.Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

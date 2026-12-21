@@ -4,7 +4,7 @@
 
 A lightweight, self-hosted personal finance manager rewritten in Go. Inspired by Firefly III, designed for simple deployment and an API-first architecture.
 
-> Status: early-stage rewrite. The first milestone implements accounts, transactions, transfers, balances, categories, tags, budgets, CSV import/export, and SQLite/PostgreSQL storage.
+> Status: early-stage rewrite. The current milestone implements accounts, transactions, transfers, balances, categories, tags, budgets, CSV import/export, rules, recurrences, authentication, webhooks, and SQLite storage. PostgreSQL is experimental for list-heavy endpoints.
 
 ## Goals
 
@@ -27,6 +27,11 @@ The API listens on `:8080` by default. Health check:
 ```bash
 curl http://localhost:8080/healthz
 ```
+
+By default, local development runs without authentication. Set both
+`BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` to require a bearer token. During
+bootstrap, send `Authorization: Bearer email:password`; register a user and
+call `POST /api/v1/auth/login` to obtain a long-lived token.
 
 Create an asset account:
 
@@ -51,6 +56,10 @@ curl http://localhost:8080/api/v1/accounts
 | `DB_DSN` | `data/mingwenfly.db` | SQLite path or PostgreSQL DSN |
 | `CORS_ORIGIN` | `*` | Allowed browser origin |
 | `STATIC_DIR` | empty | Optional directory containing built frontend files |
+| `BOOTSTRAP_EMAIL` | empty | Bootstrap administrator email |
+| `BOOTSTRAP_PASSWORD` | empty | Bootstrap administrator password |
+| `WEBHOOK_URL` | empty | Optional webhook endpoint for transaction and recurrence events |
+| `WEBHOOK_SECRET` | empty | Value sent in `X-Webhook-Secret` header |
 
 ## Roadmap
 
@@ -64,6 +73,9 @@ curl http://localhost:8080/api/v1/accounts
 8. REST API clients and OpenAPI
 9. Webhooks and notifications
 10. Multi-user and permissions
+
+Items 4–9 are implemented in the current milestone; OpenAPI and per-user data
+isolation remain in progress.
 
 ## License
 

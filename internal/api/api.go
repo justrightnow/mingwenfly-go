@@ -1,9 +1,12 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -12,16 +15,41 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
+	"github.com/justrightnow/mingwenfly-go/internal/auth"
+	"github.com/justrightnow/mingwenfly-go/internal/csvio"
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
+	"github.com/justrightnow/mingwenfly-go/internal/notify"
+	"github.com/justrightnow/mingwenfly-go/internal/rules"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
 
 // Server exposes the REST API.
 type Server struct {
-	store *store.Store
+	store             *store.Store
+	webhook           *notify.Webhook
+	authStore         auth.Store
+	bootstrapEmail    string
+	bootstrapPassword string
 }
 
-func New(s *store.Store) *Server { return &Server{store: s} }
+func New(s *store.Store) *Server {
+	return &Server{store: s, webhook: &notify.Webhook{}, authStore: s}
+}
+
+func (s *Server) WithWebhook(w *notify.Webhook) *Server {
+	if w != nil {
+		s.webhook = w
+	}
+	return s
+}
+
+// WithBootstrapAuth enables bearer-token authentication. With email/password
+// configured, those credentials are accepted as a temporary bootstrap token.
+func (s *Server) WithBootstrapAuth(email, password string) *Server {
+	s.bootstrapEmail = email
+	s.bootstrapPassword = password
+	return s
+}
 
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
@@ -31,7 +59,17 @@ func (s *Server) Router() http.Handler {
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	r.Route("/api/v1", func(r chi.Router) {
+		var authMiddleware func(http.Handler) http.Handler
+		if s.authEnabled() {
+			authMiddleware = auth.Middleware(s.authStore, s.bootstrapEmail, s.bootstrapPassword, true)
+		} else {
+			authMiddleware = auth.OptionalBootstrap(s.authStore)
+		}
+		r.Use(authMiddleware)
 		r.Get("/meta/types", s.types)
+		r.Post("/auth/register", s.register)
+		r.Post("/auth/login", s.login)
+		r.Post("/auth/tokens", s.createAPIToken)
 		r.Post("/accounts", s.createAccount)
 		r.Get("/accounts", s.listAccounts)
 		r.Delete("/accounts/{id}", s.deleteAccount)
@@ -43,9 +81,96 @@ func (s *Server) Router() http.Handler {
 		r.Get("/budgets", s.listBudgets)
 		r.Post("/transactions", s.createTransaction)
 		r.Get("/transactions", s.listTransactions)
+		r.Post("/transactions/import", s.importTransactions)
+		r.Get("/transactions/export", s.exportTransactions)
+		r.Post("/rules", s.createRule)
+		r.Get("/rules", s.listRules)
+		r.Post("/rules/test", s.testRule)
+		r.Post("/recurrences", s.createRecurrence)
+		r.Get("/recurrences", s.listRecurrences)
+		r.Post("/recurrences/{id}/run", s.runRecurrence)
 		r.Get("/reports/summary", s.summary)
 	})
 	return r
+}
+
+func (s *Server) authEnabled() bool {
+	if s.bootstrapEmail != "" && s.bootstrapPassword != "" {
+		return true
+	}
+	return s.store.AuthRequired()
+}
+
+func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Email == "" || len(in.Password) < 8 {
+		writeErr(w, http.StatusBadRequest, errors.New("email and password (at least 8 characters) are required"))
+		return
+	}
+	hash, err := auth.HashPassword(in.Password)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if _, err := s.store.CreateUser(r.Context(), in.Email, hash, "admin"); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"email": in.Email, "role": "admin"})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	userID, hash, role, err := s.store.UserByEmail(r.Context(), in.Email)
+	if err != nil || !auth.VerifyPassword(hash, in.Password) {
+		writeErr(w, http.StatusUnauthorized, errors.New("invalid email or password"))
+		return
+	}
+	token, err := auth.NewToken()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if _, err := s.store.CreateToken(r.Context(), userID, "login", auth.HashToken(token)); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "token_type": "Bearer", "role": role})
+}
+
+func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.FromContext(r.Context())
+	if !ok {
+		writeErr(w, http.StatusUnauthorized, errors.New("unauthorized"))
+		return
+	}
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name is required"))
+		return
+	}
+	token, err := auth.NewToken()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if _, err := s.store.CreateToken(r.Context(), p.ID, in.Name, auth.HashToken(token)); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"token": token, "token_type": "Bearer", "name": in.Name})
 }
 
 func cors(next http.Handler) http.Handler {
@@ -200,77 +325,106 @@ type createTransactionRequest struct {
 	TagIDs      []string               `json:"tag_ids"`
 }
 
-func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
-	var in createTransactionRequest
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		writeErr(w, 400, err)
-		return
-	}
+type transactionInput struct {
+	Type        domain.TransactionType
+	SourceID    string
+	TargetID    string
+	Amount      string
+	Currency    string
+	Description string
+	Date        time.Time
+	CategoryID  string
+	BudgetID    string
+	TagIDs      []string
+}
+
+type transactionResult struct {
+	Transactions []domain.Transaction
+	GroupID      string
+}
+
+// createTransactionInternal is shared by the API, CSV import, and recurrences
+// so every path applies the same validation, rules, and balance updates.
+func (s *Server) createTransactionInternal(ctx context.Context, in createTransactionRequest) (transactionResult, int, error) {
 	if !in.Type.Valid() {
-		writeErr(w, 400, errors.New("invalid transaction type"))
-		return
+		return transactionResult{}, http.StatusBadRequest, errors.New("invalid transaction type")
 	}
 	money, err := domain.NewMoney(in.Amount, in.Currency)
 	if err != nil {
-		writeErr(w, 400, err)
-		return
+		return transactionResult{}, http.StatusBadRequest, err
 	}
 	date := time.Now().UTC()
 	if in.Date != "" {
 		date, err = time.Parse(time.RFC3339, in.Date)
 		if err != nil {
-			writeErr(w, 400, fmt.Errorf("invalid date: %w", err))
-			return
+			return transactionResult{}, http.StatusBadRequest, fmt.Errorf("invalid date: %w", err)
 		}
 	}
-
-	src, err := s.store.GetAccount(r.Context(), in.SourceID)
+	src, err := s.store.GetAccount(ctx, in.SourceID)
 	if err != nil {
-		writeErr(w, 400, errors.New("source account not found"))
-		return
+		return transactionResult{}, http.StatusBadRequest, errors.New("source account not found")
 	}
-	target, err := s.store.GetAccount(r.Context(), in.TargetID)
+	target, err := s.store.GetAccount(ctx, in.TargetID)
 	if err != nil {
-		writeErr(w, 400, errors.New("target account not found"))
-		return
+		return transactionResult{}, http.StatusBadRequest, errors.New("target account not found")
 	}
 	if src.Currency != money.Currency || target.Currency != money.Currency {
-		writeErr(w, 400, errors.New("transaction currency must match both accounts"))
-		return
+		return transactionResult{}, http.StatusBadRequest, errors.New("transaction currency must match both accounts")
 	}
 
 	groupID := uuid.NewString()
 	now := time.Now().UTC()
-	left := domain.Transaction{ID: uuid.NewString(), GroupID: groupID, Type: in.Type, SourceID: in.SourceID, TargetID: in.TargetID, Amount: money, Description: in.Description, Date: date, CategoryID: in.CategoryID, BudgetID: in.BudgetID, TagIDs: in.TagIDs, CreatedAt: now}
+	left := domain.Transaction{
+		ID: uuid.NewString(), GroupID: groupID, Type: in.Type, SourceID: in.SourceID, TargetID: in.TargetID,
+		Amount: money, Description: in.Description, Date: date, CategoryID: in.CategoryID,
+		BudgetID: in.BudgetID, TagIDs: in.TagIDs, CreatedAt: now,
+	}
+	ruleList, _ := s.store.ListRules(ctx)
+	left = rules.Apply(left, ruleList)
 	right := left
 	right.ID = uuid.NewString()
+	right.TagIDs = append([]string(nil), left.TagIDs...)
 
 	var sourceDelta, targetDelta decimal.Decimal
 	switch in.Type {
 	case domain.TxWithdrawal, domain.TxTransfer:
 		sourceDelta = money.Amount.Neg()
 		targetDelta = money.Amount
-	case domain.TxDeposit:
-		sourceDelta = money.Amount
-		targetDelta = money.Amount.Neg()
-	case domain.TxOpening:
+	case domain.TxDeposit, domain.TxOpening:
 		sourceDelta = money.Amount
 		targetDelta = money.Amount.Neg()
 	}
 
-	if err := s.store.CreateTransactions(r.Context(), []domain.Transaction{left, right}); err != nil {
-		writeErr(w, 500, err)
+	if err := s.store.CreateTransactions(ctx, []domain.Transaction{left, right}); err != nil {
+		return transactionResult{}, http.StatusInternalServerError, err
+	}
+	if err := s.store.UpdateBalance(ctx, in.SourceID, sourceDelta); err != nil {
+		return transactionResult{}, http.StatusInternalServerError, err
+	}
+	if err := s.store.UpdateBalance(ctx, in.TargetID, targetDelta); err != nil {
+		return transactionResult{}, http.StatusInternalServerError, err
+	}
+	return transactionResult{Transactions: []domain.Transaction{left, right}, GroupID: groupID}, http.StatusCreated, nil
+}
+
+func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
+	var in createTransactionRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if err := s.store.UpdateBalance(r.Context(), in.SourceID, sourceDelta); err != nil {
-		writeErr(w, 500, err)
+	result, status, err := s.createTransactionInternal(r.Context(), in)
+	if err != nil {
+		writeErr(w, status, err)
 		return
 	}
-	if err := s.store.UpdateBalance(r.Context(), in.TargetID, targetDelta); err != nil {
-		writeErr(w, 500, err)
-		return
-	}
-	writeJSON(w, 201, []domain.Transaction{left, right})
+	_ = s.webhook.Send(r.Context(), "transaction.created", map[string]any{
+		"group_id":  result.GroupID,
+		"source_id": in.SourceID,
+		"target_id": in.TargetID,
+		"amount":    in.Amount,
+	})
+	writeJSON(w, status, result.Transactions)
 }
 
 func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {
@@ -309,6 +463,175 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		"expense":           expense.StringFixed(2),
 		"net":               income.Sub(expense).StringFixed(2),
 	})
+}
+
+func (s *Server) importTransactions(w http.ResponseWriter, r *http.Request) {
+	payload, err := readBodyLimited(r, 8<<20)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	csvTxs, err := csvio.Import(bytes.NewReader(payload))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	// csvio emits two journal lines per CSV row; reconstruct one request per group.
+	requests := make([]createTransactionRequest, 0, len(csvTxs)/2)
+	byGroup := make(map[string]createTransactionRequest, len(csvTxs)/2)
+	for _, tx := range csvTxs {
+		in, ok := byGroup[tx.GroupID]
+		if !ok {
+			in = createTransactionRequest{
+				Type: tx.Type, SourceID: tx.SourceID, TargetID: tx.TargetID, Amount: tx.Amount.String(),
+				Currency: tx.Amount.Currency, Description: tx.Description, Date: tx.Date.Format(time.RFC3339),
+				CategoryID: tx.CategoryID,
+			}
+			byGroup[tx.GroupID] = in
+			requests = append(requests, in)
+		}
+	}
+	created := 0
+	for _, in := range requests {
+		_, status, err := s.createTransactionInternal(r.Context(), in)
+		if err != nil {
+			writeErr(w, status, err)
+			return
+		}
+		created++
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"imported_transactions": created, "imported_journal_lines": created * 2})
+}
+
+func (s *Server) exportTransactions(w http.ResponseWriter, r *http.Request) {
+	txs, err := s.store.ListTransactions(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="mingwenfly-transactions.csv"`)
+	w.WriteHeader(200)
+	_ = csvio.Export(w, txs)
+}
+
+func (s *Server) createRule(w http.ResponseWriter, r *http.Request) {
+	var in domain.Rule
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Field == "" || in.Operator == "" || in.ActionField == "" {
+		writeErr(w, 400, errors.New("name, field, operator and action_field are required"))
+		return
+	}
+	in.Enabled = true
+	out, err := s.store.CreateRule(r.Context(), in)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeJSON(w, 201, out)
+}
+
+func (s *Server) listRules(w http.ResponseWriter, r *http.Request) {
+	out, err := s.store.ListRules(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) testRule(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Rule domain.Rule        `json:"rule"`
+		TX   domain.Transaction `json:"transaction"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	writeJSON(w, 200, rules.Apply(in.TX, []domain.Rule{in.Rule}))
+}
+
+func (s *Server) createRecurrence(w http.ResponseWriter, r *http.Request) {
+	var in domain.Recurrence
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Name == "" || in.Amount == "" || in.Currency == "" {
+		writeErr(w, 400, errors.New("name, amount and currency are required"))
+		return
+	}
+	if !in.Type.Valid() {
+		writeErr(w, 400, errors.New("invalid transaction type"))
+		return
+	}
+	if in.StartDate.IsZero() {
+		in.StartDate = time.Now().UTC().Truncate(24 * time.Hour)
+	}
+	if in.NextDate.IsZero() {
+		in.NextDate = in.StartDate
+	}
+	if in.IntervalDays <= 0 {
+		in.IntervalDays = 30
+	}
+	in.Active = true
+	out, err := s.store.CreateRecurrence(r.Context(), in)
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeJSON(w, 201, out)
+}
+
+func (s *Server) listRecurrences(w http.ResponseWriter, r *http.Request) {
+	out, err := s.store.ListRecurrences(r.Context())
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) runRecurrence(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	items, err := s.store.ListRecurrences(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	var found *domain.Recurrence
+	for i := range items {
+		if items[i].ID == id {
+			found = &items[i]
+			break
+		}
+	}
+	if found == nil || !found.Active {
+		writeErr(w, http.StatusNotFound, errors.New("recurrence not found"))
+		return
+	}
+	in := createTransactionRequest{
+		Type: found.Type, SourceID: found.SourceID, TargetID: found.TargetID, Amount: found.Amount,
+		Currency: found.Currency, Description: found.Description, Date: found.NextDate.Format(time.RFC3339),
+		CategoryID: found.CategoryID,
+	}
+	result, status, err := s.createTransactionInternal(r.Context(), in)
+	if err != nil {
+		writeErr(w, status, err)
+		return
+	}
+	next := found.NextDate.AddDate(0, 0, found.IntervalDays)
+	if err := s.store.UpdateRecurrenceNextDate(r.Context(), id, next); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	_ = s.webhook.Send(r.Context(), "recurrence.executed", map[string]any{
+		"recurrence_id": id,
+		"group_id":      result.GroupID,
+		"next_date":     next.Format(time.RFC3339),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"created": true, "next_date": next, "transactions": result.Transactions})
+}
+
+func readBodyLimited(r *http.Request, limit int64) ([]byte, error) {
+	defer r.Body.Close()
+	return io.ReadAll(io.LimitReader(r.Body, limit))
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

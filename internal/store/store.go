@@ -23,9 +23,11 @@ var schema string
 
 // Store persists finance data.
 type Store struct {
-	db   *sql.DB
-	pool *pgxpool.Pool
-	pg   bool
+	db          *sql.DB
+	pool        *pgxpool.Pool
+	pg          bool
+	hasUsers    bool
+	requireAuth bool
 }
 
 func Open(ctx context.Context, driver, dsn string) (*Store, error) {
@@ -44,7 +46,9 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if _, err := db.ExecContext(ctx, schema); err != nil {
 			return nil, fmt.Errorf("init sqlite schema: %w", err)
 		}
-		return &Store{db: db}, nil
+		st := &Store{db: db}
+		st.hasUsers = st.hasAnyUser(ctx)
+		return st, nil
 	case "postgres":
 		pool, err := pgxpool.New(ctx, dsn)
 		if err != nil {
@@ -53,7 +57,9 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if _, err := pool.Exec(ctx, schema); err != nil {
 			return nil, fmt.Errorf("init postgres schema: %w", err)
 		}
-		return &Store{pool: pool, pg: true}, nil
+		st := &Store{pool: pool, pg: true}
+		st.hasUsers = st.hasAnyUser(ctx)
+		return st, nil
 	default:
 		return nil, fmt.Errorf("unknown DB_DRIVER %q", driver)
 	}
@@ -245,24 +251,39 @@ func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, err
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []domain.Transaction
+	// Materialize the outer rows before issuing per-transaction tag queries:
+	// :memory: SQLite is configured with a single connection.
+	type txRow struct {
+		id, groupID, typ, sourceID, targetID, amount, currency, description, date, created string
+		category, budget                                                                   sql.NullString
+	}
+	var raw []txRow
 	for rows.Next() {
-		var tx domain.Transaction
-		var typ, amount, currency, date, created string
-		var category, budget sql.NullString
-		if err := rows.Scan(&tx.ID, &tx.GroupID, &typ, &tx.SourceID, &tx.TargetID, &amount, &currency, &tx.Description, &date, &category, &budget, &created); err != nil {
+		var r txRow
+		if err := rows.Scan(&r.id, &r.groupID, &r.typ, &r.sourceID, &r.targetID, &r.amount, &r.currency, &r.description, &r.date, &r.category, &r.budget, &r.created); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		tx.Type = domain.TransactionType(typ)
-		tx.Amount, err = domain.NewMoney(amount, currency)
+		raw = append(raw, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	var out []domain.Transaction
+	for _, r := range raw {
+		var tx domain.Transaction
+		tx.ID, tx.GroupID, tx.SourceID, tx.TargetID, tx.Description = r.id, r.groupID, r.sourceID, r.targetID, r.description
+		tx.Type = domain.TransactionType(r.typ)
+		tx.Amount, err = domain.NewMoney(r.amount, r.currency)
 		if err != nil {
 			return nil, err
 		}
-		tx.Date, _ = time.Parse(time.RFC3339, date)
-		tx.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
-		tx.CategoryID = category.String
-		tx.BudgetID = budget.String
+		tx.Date, _ = time.Parse(time.RFC3339, r.date)
+		tx.CreatedAt, _ = time.Parse(time.RFC3339Nano, r.created)
+		tx.CategoryID = r.category.String
+		tx.BudgetID = r.budget.String
 		tagRows, err := s.query(ctx, `SELECT tag_id FROM transaction_tags WHERE transaction_id=?`, tx.ID)
 		if err != nil {
 			return nil, err
@@ -278,7 +299,7 @@ func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, err
 		tagRows.Close()
 		out = append(out, tx)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Store) UpdateBalance(ctx context.Context, accountID string, delta decimal.Decimal) error {
@@ -292,6 +313,123 @@ func (s *Store) UpdateBalance(ctx context.Context, accountID string, delta decim
 	}
 	next := current.Add(delta).StringFixed(2)
 	return s.exec(ctx, `UPDATE accounts SET balance=? WHERE id=?`, next, accountID)
+}
+
+func (s *Store) CreateUser(ctx context.Context, email, passwordHash, role string) (string, error) {
+	id := uuid.NewString()
+	err := s.exec(ctx, `INSERT INTO users(id,email,password_hash,role,created_at) VALUES (?,?,?,?,?)`,
+		id, email, passwordHash, role, time.Now().UTC().Format(time.RFC3339Nano))
+	if err == nil {
+		s.hasUsers = true
+	}
+	return id, err
+}
+
+func (s *Store) HasUsers() bool { return s.hasUsers }
+
+// RequireAuth forces bearer authentication for the lifetime of the store.
+func (s *Store) RequireAuth(required bool) { s.requireAuth = required }
+
+func (s *Store) AuthRequired() bool { return s.requireAuth }
+
+func (s *Store) hasAnyUser(ctx context.Context) bool {
+	var id string
+	if s.pg {
+		return s.pool.QueryRow(ctx, `SELECT id FROM users LIMIT 1`).Scan(&id) == nil
+	}
+	return s.db.QueryRowContext(ctx, `SELECT id FROM users LIMIT 1`).Scan(&id) == nil
+}
+
+func (s *Store) UserByEmail(ctx context.Context, email string) (string, string, string, error) {
+	var id, hash, role string
+	err := s.queryRow(ctx, `SELECT id,password_hash,role FROM users WHERE email=?`, email).Scan(&id, &hash, &role)
+	return id, hash, role, err
+}
+
+func (s *Store) CreateToken(ctx context.Context, userID, name, tokenHash string) (string, error) {
+	id := uuid.NewString()
+	err := s.exec(ctx, `INSERT INTO api_tokens(id,user_id,name,token_hash,created_at) VALUES (?,?,?,?,?)`,
+		id, userID, name, tokenHash, time.Now().UTC().Format(time.RFC3339Nano))
+	return id, err
+}
+
+func (s *Store) UserByTokenHash(ctx context.Context, tokenHash string) (string, string, error) {
+	var userID, role string
+	err := s.queryRow(ctx, `SELECT u.id,u.role FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=?`, tokenHash).Scan(&userID, &role)
+	return userID, role, err
+}
+
+func (s *Store) CreateRule(ctx context.Context, r domain.Rule) (domain.Rule, error) {
+	if r.ID == "" {
+		r.ID = uuid.NewString()
+	}
+	if r.Priority == 0 {
+		r.Priority = 100
+	}
+	err := s.exec(ctx, `INSERT INTO rules(id,name,field,operator,value,action_field,action_value,enabled,priority) VALUES (?,?,?,?,?,?,?,?,?)`,
+		r.ID, r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority)
+	return r, err
+}
+
+func (s *Store) ListRules(ctx context.Context) ([]domain.Rule, error) {
+	rows, err := s.query(ctx, `SELECT id,name,field,operator,value,action_field,action_value,enabled,priority FROM rules ORDER BY priority,id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Rule
+	for rows.Next() {
+		var r domain.Rule
+		var enabled int
+		if err := rows.Scan(&r.ID, &r.Name, &r.Field, &r.Operator, &r.Value, &r.ActionField, &r.ActionValue, &enabled, &r.Priority); err != nil {
+			return nil, err
+		}
+		r.Enabled = enabled != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CreateRecurrence(ctx context.Context, r domain.Recurrence) (domain.Recurrence, error) {
+	if r.ID == "" {
+		r.ID = uuid.NewString()
+	}
+	if r.IntervalDays <= 0 {
+		r.IntervalDays = 30
+	}
+	err := s.exec(ctx, `INSERT INTO recurrences(id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description,
+		nullString(r.CategoryID), r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active)
+	return r, err
+}
+
+func (s *Store) ListRecurrences(ctx context.Context) ([]domain.Recurrence, error) {
+	rows, err := s.query(ctx, `SELECT id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active FROM recurrences ORDER BY next_date`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Recurrence
+	for rows.Next() {
+		var r domain.Recurrence
+		var typ, start, next string
+		var category sql.NullString
+		var active int
+		if err := rows.Scan(&r.ID, &r.Name, &typ, &r.SourceID, &r.TargetID, &r.Amount, &r.Currency, &r.Description, &category, &start, &r.IntervalDays, &next, &active); err != nil {
+			return nil, err
+		}
+		r.Type = domain.TransactionType(typ)
+		r.CategoryID = category.String
+		r.StartDate, _ = time.Parse(time.RFC3339, start)
+		r.NextDate, _ = time.Parse(time.RFC3339, next)
+		r.Active = active != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpdateRecurrenceNextDate(ctx context.Context, id string, next time.Time) error {
+	return s.exec(ctx, `UPDATE recurrences SET next_date=? WHERE id=?`, next.Format(time.RFC3339), id)
 }
 
 func (s *Store) query(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
