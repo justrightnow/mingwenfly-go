@@ -11,6 +11,7 @@ const navItems = [
   { to: '/webhooks', index: '07', label: 'Webhook', sub: 'Webhooks' },
   { to: '/notifications', index: '08', label: '通知', sub: 'Notifications' },
   { to: '/imports', index: '11', label: '导入', sub: 'Imports' },
+  { to: '/mail', index: '12', label: '邮箱', sub: 'Mail' },
 ];
 
 export function Layout({ onLogout }: { onLogout: () => void }) {

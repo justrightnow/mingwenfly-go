@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/justrightnow/mingwenfly-go/internal/auth"
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
+	"github.com/justrightnow/mingwenfly-go/internal/mailbox"
 	"github.com/justrightnow/mingwenfly-go/internal/notify"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
@@ -23,10 +25,16 @@ type Server struct {
 	bootstrapPassword string
 	uploadDir         string
 	version           string
+	mailKey           []byte
+	mailFetcher       mailbox.Fetcher
+	mailSyncMu        sync.Mutex
 }
 
 func New(s *store.Store) *Server {
-	return &Server{store: s, webhook: &notify.Webhook{}, authStore: s, uploadDir: "data/uploads", version: "dev"}
+	return &Server{
+		store: s, webhook: &notify.Webhook{}, authStore: s, uploadDir: "data/uploads", version: "dev",
+		mailFetcher: mailbox.NewIMAPFetcher(),
+	}
 }
 
 // WithVersion sets the build version reported by /healthz.
@@ -58,6 +66,20 @@ func (s *Server) WithBootstrapAuth(email, password string) *Server {
 func (s *Server) WithUploadDir(dir string) *Server {
 	if dir != "" {
 		s.uploadDir = dir
+	}
+	return s
+}
+
+// WithMailKey sets the key used to encrypt stored mailbox passwords.
+func (s *Server) WithMailKey(key []byte) *Server {
+	s.mailKey = append([]byte(nil), key...)
+	return s
+}
+
+// WithMailFetcher overrides the IMAP fetcher (used by tests).
+func (s *Server) WithMailFetcher(fetcher mailbox.Fetcher) *Server {
+	if fetcher != nil {
+		s.mailFetcher = fetcher
 	}
 	return s
 }
@@ -130,6 +152,15 @@ func (s *Server) Router() http.Handler {
 		r.Post("/transactions", s.createTransaction)
 		r.Get("/transactions", s.listTransactions)
 		r.Post("/transactions/import", s.importTransactions)
+		r.Get("/mail/accounts", s.listMailAccounts)
+		r.Post("/mail/accounts", s.createMailAccount)
+		r.Put("/mail/accounts/{id}", s.updateMailAccount)
+		r.Delete("/mail/accounts/{id}", s.deleteMailAccount)
+		r.Post("/mail/accounts/{id}/sync", s.syncMailAccount)
+		r.Get("/mail/messages", s.listMailMessages)
+		r.Get("/mail/messages/{id}", s.getMailMessage)
+		r.Post("/mail/attachments/{id}/preview", s.previewMailAttachment)
+		r.Post("/mail/attachments/{id}/import", s.importMailAttachment)
 		r.Post("/imports/preview", s.previewImport)
 		r.Post("/imports", s.createImport)
 		r.Get("/imports", s.listImports)

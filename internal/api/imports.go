@@ -476,24 +476,36 @@ func (s *Server) previewImport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	parsed, err := importer.ParseWithOptions(upload.Data, importer.Options{
-		Mapping: upload.Mapping, Defaults: upload.Defaults, TypeDefaults: upload.TypeDefaults,
-	})
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
-		return
-	}
-	ctx := r.Context()
-	lookup, err := loadImportLookup(ctx, s.store)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
 	limit := 500
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
 			limit = n
 		}
+	}
+	if limit > 2000 {
+		limit = 2000
+	}
+	out, err := s.previewImportData(r.Context(), upload, limit)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) previewImportData(ctx context.Context, upload importUpload, limit int) (importPreviewResponse, error) {
+	parsed, err := importer.ParseWithOptions(upload.Data, importer.Options{
+		Mapping: upload.Mapping, Defaults: upload.Defaults, TypeDefaults: upload.TypeDefaults,
+	})
+	if err != nil {
+		return importPreviewResponse{}, err
+	}
+	lookup, err := loadImportLookup(ctx, s.store)
+	if err != nil {
+		return importPreviewResponse{}, err
+	}
+	if limit <= 0 {
+		limit = 500
 	}
 	if limit > 2000 {
 		limit = 2000
@@ -551,13 +563,13 @@ func (s *Server) previewImport(w http.ResponseWriter, r *http.Request) {
 		truncated = true
 	}
 	sum := sha256.Sum256(upload.Data)
-	writeJSON(w, http.StatusOK, importPreviewResponse{
+	return importPreviewResponse{
 		Filename: upload.Filename, FileSHA256: hex.EncodeToString(sum[:]), Fields: importFields(),
 		Headers: parsed.Headers, SuggestedMapping: parsed.SuggestedMapping, Mapping: parsed.Mapping,
 		MissingFields: parsed.MissingFields, Defaults: upload.Defaults, TypeDefaults: upload.TypeDefaults,
 		TotalRows: parsed.TotalRows, Truncated: truncated,
 		Rows: rowsOut, Summary: summary,
-	})
+	}, nil
 }
 
 func parsedRowMap(p importer.ParsedRow) map[string]any {
@@ -594,16 +606,17 @@ func parseSkipRows(raw string) (map[int]bool, error) {
 	return out, nil
 }
 
+type importCommitOptions struct {
+	SkipRows        map[int]bool
+	SkipSuspected   bool
+	AllowDuplicates bool
+	Source          string
+	Summary         map[string]any
+}
+
 func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 	upload, ok := s.readImportUpload(w, r)
 	if !ok {
-		return
-	}
-	parsed, err := importer.ParseWithOptions(upload.Data, importer.Options{
-		Mapping: upload.Mapping, Defaults: upload.Defaults, TypeDefaults: upload.TypeDefaults,
-	})
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	skipRows, err := parseSkipRows(r.FormValue("skip_rows"))
@@ -611,23 +624,42 @@ func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	allowDuplicates := parseFormBool(r.FormValue("allow_duplicates"))
-	skipSuspected := parseFormBool(r.FormValue("skip_suspected"))
-	ctx := r.Context()
+	opts := importCommitOptions{
+		SkipRows: skipRows, AllowDuplicates: parseFormBool(r.FormValue("allow_duplicates")),
+		SkipSuspected: parseFormBool(r.FormValue("skip_suspected")), Source: "csv",
+	}
+	batch, err := s.commitImportData(r.Context(), upload, opts)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.audit(r, "imports.completed", "import_batch", batch.ID, fmt.Sprintf("%d imported, %d errors", batch.ImportedTransactions, batch.ErrorCount))
+	writeJSON(w, http.StatusCreated, batch)
+}
+
+func (s *Server) commitImportData(ctx context.Context, upload importUpload, opts importCommitOptions) (domain.ImportBatch, error) {
+	parsed, err := importer.ParseWithOptions(upload.Data, importer.Options{
+		Mapping: upload.Mapping, Defaults: upload.Defaults, TypeDefaults: upload.TypeDefaults,
+	})
+	if err != nil {
+		return domain.ImportBatch{}, err
+	}
 	lookup, err := loadImportLookup(ctx, s.store)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
+		return domain.ImportBatch{}, err
+	}
+	source := opts.Source
+	if source == "" {
+		source = "csv"
 	}
 	sum := sha256.Sum256(upload.Data)
 	now := time.Now().UTC()
 	batch := domain.ImportBatch{
-		ID: uuid.NewString(), Source: "csv", Filename: upload.Filename, FileSHA256: hex.EncodeToString(sum[:]),
+		ID: uuid.NewString(), Source: source, Filename: upload.Filename, FileSHA256: hex.EncodeToString(sum[:]),
 		Mapping: parsed.Mapping, Status: "importing", TotalRows: parsed.TotalRows, CreatedAt: now,
 	}
 	if _, err := s.store.CreateImportBatch(ctx, batch); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
+		return domain.ImportBatch{}, err
 	}
 	seenFP := cloneMovements(lookup.fingerprints)
 	seenExt := cloneMovements(lookup.externalIDs)
@@ -654,7 +686,7 @@ func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, ir)
 			continue
 		}
-		if skipRows[row.RowNumber] {
+		if opts.SkipRows[row.RowNumber] {
 			ir.Status = "skipped"
 			ir.SkipReason = "用户选择跳过"
 			skippedRows++
@@ -669,7 +701,7 @@ func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, ir)
 			continue
 		}
-		if !allowDuplicates {
+		if !opts.AllowDuplicates {
 			if m, kind, dup := lookup.exactDuplicate(row, src, dst, seenFP, seenExt); dup {
 				ir.Status = "duplicate"
 				ir.DedupKind = kind
@@ -684,7 +716,7 @@ func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 			ir.DedupKind = "suspected_cross_channel"
 			ir.DedupMessage = duplicateMessage(m, "suspected_cross_channel")
 			ir.MatchedGroupID = m.GroupID
-			if skipSuspected {
+			if opts.SkipSuspected {
 				ir.Status = "suspected_duplicate"
 				skippedSuspected++
 				rows = append(rows, ir)
@@ -757,16 +789,16 @@ func (s *Server) createImport(w http.ResponseWriter, r *http.Request) {
 		"type_defaults":      upload.TypeDefaults,
 		"preview_only":       false,
 	}
+	for k, v := range opts.Summary {
+		batch.Summary[k] = v
+	}
 	if err := s.store.SaveImportRows(ctx, rows); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
+		return domain.ImportBatch{}, err
 	}
 	if err := s.store.UpdateImportBatch(ctx, batch); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
+		return domain.ImportBatch{}, err
 	}
-	s.audit(r, "imports.completed", "import_batch", batch.ID, fmt.Sprintf("%d imported, %d errors", imported, errorCount))
-	writeJSON(w, http.StatusCreated, batch)
+	return batch, nil
 }
 
 func (s *Server) listImports(w http.ResponseWriter, r *http.Request) {

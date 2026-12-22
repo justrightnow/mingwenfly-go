@@ -18,6 +18,7 @@ import (
 	"github.com/justrightnow/mingwenfly-go/internal/api"
 	"github.com/justrightnow/mingwenfly-go/internal/config"
 	"github.com/justrightnow/mingwenfly-go/internal/docs"
+	"github.com/justrightnow/mingwenfly-go/internal/mailbox"
 	"github.com/justrightnow/mingwenfly-go/internal/notify"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
@@ -49,12 +50,24 @@ func main() {
 	}
 	defer st.Close()
 
+	mailKey, err := mailbox.LoadOrCreateKey(cfg.MailKey, cfg.MailKeyFile)
+	if err != nil {
+		log.Printf("mail sync disabled: %v", err)
+	}
 	apiServer := api.New(st).
 		WithVersion(version).
 		WithWebhook(&notify.Webhook{URL: cfg.WebhookURL, Secret: cfg.WebhookSecret}).
 		WithBootstrapAuth(cfg.BootstrapEmail, cfg.BootstrapPassword).
-		WithUploadDir(cfg.UploadDir)
+		WithUploadDir(cfg.UploadDir).
+		WithMailKey(mailKey)
 	st.RequireAuth(cfg.BootstrapEmail != "" && cfg.BootstrapPassword != "")
+	appCtx, cancelApp := context.WithCancel(context.Background())
+	defer cancelApp()
+	if interval, parseErr := time.ParseDuration(cfg.MailSyncInterval); parseErr == nil && interval > 0 && len(mailKey) > 0 {
+		apiServer.StartMailSync(appCtx, interval)
+	} else if parseErr != nil {
+		log.Printf("mail sync disabled: invalid MAIL_SYNC_INTERVAL %q: %v", cfg.MailSyncInterval, parseErr)
+	}
 
 	root := http.NewServeMux()
 	root.Handle("/healthz", apiServer.Router())
@@ -88,6 +101,7 @@ func main() {
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	<-stop
 
+	cancelApp()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)

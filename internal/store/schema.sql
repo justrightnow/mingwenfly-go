@@ -284,3 +284,66 @@ CREATE TABLE IF NOT EXISTS import_rows (
 );
 CREATE INDEX IF NOT EXISTS idx_import_rows_batch ON import_rows(batch_id, row_number);
 CREATE INDEX IF NOT EXISTS idx_import_rows_owner ON import_rows(owner_id);
+
+CREATE TABLE IF NOT EXISTS mail_accounts (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL,
+    imap_host TEXT NOT NULL,
+    imap_port INTEGER NOT NULL DEFAULT 993,
+    imap_tls INTEGER NOT NULL DEFAULT 1,
+    username TEXT NOT NULL DEFAULT '',
+    password_cipher TEXT NOT NULL DEFAULT '',
+    folders_json TEXT NOT NULL DEFAULT '["INBOX"]',
+    since_days INTEGER NOT NULL DEFAULT 30,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    auto_import INTEGER NOT NULL DEFAULT 0,
+    mapping_json TEXT NOT NULL DEFAULT '{}',
+    defaults_json TEXT NOT NULL DEFAULT '{}',
+    type_defaults_json TEXT NOT NULL DEFAULT '{}',
+    sync_state_json TEXT NOT NULL DEFAULT '{}',
+    last_sync_at TEXT,
+    last_error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mail_accounts_owner ON mail_accounts(owner_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS mail_messages (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
+    account_id TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT 'INBOX',
+    uid INTEGER NOT NULL DEFAULT 0,
+    message_id TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    sender TEXT NOT NULL DEFAULT '',
+    received_at TEXT NOT NULL DEFAULT '',
+    attachment_count INTEGER NOT NULL DEFAULT 0,
+    csv_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'synced',
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE(owner_id, account_id, folder, uid)
+);
+CREATE INDEX IF NOT EXISTS idx_mail_messages_account ON mail_messages(account_id, received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_messages_owner ON mail_messages(owner_id, received_at DESC);
+
+CREATE TABLE IF NOT EXISTS mail_attachments (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
+    account_id TEXT NOT NULL,
+    mail_message_id TEXT NOT NULL,
+    filename TEXT NOT NULL DEFAULT '',
+    content_type TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    sha256 TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'staged',
+    import_batch_id TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mail_attachments_message ON mail_attachments(mail_message_id);
+CREATE INDEX IF NOT EXISTS idx_mail_attachments_owner ON mail_attachments(owner_id, created_at DESC);

@@ -196,6 +196,9 @@ func (s *Store) RollbackImportBatch(ctx context.Context, id string) (int, error)
 		if err := tx.exec(ctx, `UPDATE import_rows SET status='rolled_back' WHERE batch_id=? AND owner_id=? AND status='imported'`, id, tx.owner(ctx)); err != nil {
 			return err
 		}
+		if err := tx.exec(ctx, `UPDATE mail_attachments SET status='staged',import_batch_id='',error='' WHERE import_batch_id=? AND owner_id=?`, id, tx.owner(ctx)); err != nil {
+			return err
+		}
 		return tx.exec(ctx, `UPDATE import_batches SET status='rolled_back',completed_at=? WHERE id=? AND owner_id=?`,
 			time.Now().UTC().Format(time.RFC3339Nano), id, tx.owner(ctx))
 	})

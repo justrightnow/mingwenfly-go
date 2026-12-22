@@ -16,6 +16,9 @@ type Config struct {
 	WebhookURL        string
 	WebhookSecret     string
 	UploadDir         string
+	MailKey           string
+	MailKeyFile       string
+	MailSyncInterval  string
 }
 
 // Load reads configuration from environment variables with sane defaults.
@@ -31,6 +34,9 @@ func Load() Config {
 		WebhookURL:        get("WEBHOOK_URL", ""),
 		WebhookSecret:     get("WEBHOOK_SECRET", ""),
 		UploadDir:         get("UPLOAD_DIR", "data/uploads"),
+		MailKey:           get("MAIL_SECRET_KEY", ""),
+		MailKeyFile:       get("MAIL_KEY_FILE", "data/mail.key"),
+		MailSyncInterval:  get("MAIL_SYNC_INTERVAL", "15m"),
 	}
 }
 
