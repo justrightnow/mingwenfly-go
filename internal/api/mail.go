@@ -86,6 +86,9 @@ func normalizeMailFolders(folders []string) []string {
 
 func (s *Server) applyMailAccountInput(base domain.MailAccount, in mailAccountRequest, create bool) (domain.MailAccount, error) {
 	out := base
+	if out.Provider == "" {
+		out.Provider = "password"
+	}
 	if strings.TrimSpace(in.Name) != "" {
 		out.Name = strings.TrimSpace(in.Name)
 	}
@@ -143,6 +146,9 @@ func (s *Server) applyMailAccountInput(base domain.MailAccount, in mailAccountRe
 		out.TypeDefaults = in.TypeDefaults
 	}
 	if strings.TrimSpace(in.Password) != "" {
+		if isMailOAuthProvider(out.Provider) {
+			return out, errors.New("OAuth 邮箱不支持设置密码，请使用 Gmail/Outlook 授权")
+		}
 		cipher, err := s.mailCipher()
 		if err != nil {
 			return out, err
@@ -158,7 +164,7 @@ func (s *Server) applyMailAccountInput(base domain.MailAccount, in mailAccountRe
 		if out.Email == "" || out.IMAPHost == "" {
 			return out, errors.New("email 和 imap_host 必填")
 		}
-		if out.PasswordCipher == "" {
+		if out.PasswordCipher == "" && !isMailOAuthProvider(out.Provider) {
 			return out, errors.New("password 必填（建议使用邮箱应用专用密码）")
 		}
 	}
@@ -178,6 +184,7 @@ func (s *Server) applyMailAccountInput(base domain.MailAccount, in mailAccountRe
 		out.Folders = []string{"INBOX"}
 	}
 	out.HasPassword = out.PasswordCipher != ""
+	out.HasOAuth = out.OAuthRefreshCipher != "" || out.OAuthAccessCipher != ""
 	return out, nil
 }
 
@@ -240,6 +247,7 @@ func (s *Server) updateMailAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	updated.HasPassword = updated.PasswordCipher != ""
+	updated.HasOAuth = updated.OAuthRefreshCipher != "" || updated.OAuthAccessCipher != ""
 	s.audit(r, "mail.account_updated", "mail_account", updated.ID, updated.Email+" @ "+updated.IMAPHost)
 	writeJSON(w, http.StatusOK, updated)
 }
@@ -289,18 +297,34 @@ func (s *Server) syncMailAccountNow(ctx context.Context, account domain.MailAcco
 	result.LastSyncAt = now
 	cipher, err := s.mailCipher()
 	if err != nil {
+		_ = s.store.UpdateMailAccountSync(ctx, account.ID, account.SyncState, now, err.Error())
 		return result, err
 	}
-	password, err := cipher.Decrypt(account.PasswordCipher)
-	if err != nil {
-		return result, fmt.Errorf("解密邮箱密码失败: %w", err)
+	authType := "password"
+	password := ""
+	accessToken := ""
+	if isMailOAuthProvider(account.Provider) {
+		accessToken, err = s.mailOAuthAccessToken(ctx, &account)
+		if err != nil {
+			_ = s.store.UpdateMailAccountSync(ctx, account.ID, account.SyncState, now, err.Error())
+			return result, err
+		}
+		authType = "xoauth2"
+	} else {
+		password, err = cipher.Decrypt(account.PasswordCipher)
+		if err != nil {
+			err = fmt.Errorf("解密邮箱密码失败: %w", err)
+			_ = s.store.UpdateMailAccountSync(ctx, account.ID, account.SyncState, now, err.Error())
+			return result, err
+		}
 	}
 	if s.mailFetcher == nil {
 		return result, errors.New("邮件同步客户端未初始化")
 	}
 	fetched, err := s.mailFetcher.Fetch(ctx, mailbox.AccountConfig{
 		Email: account.Email, Host: account.IMAPHost, Port: account.IMAPPort, TLS: account.IMAPTLS,
-		Username: account.Username, Password: password, Folders: account.Folders, SinceDays: account.SinceDays,
+		Username: account.Username, AuthType: authType, Password: password, AccessToken: accessToken,
+		Folders: account.Folders, SinceDays: account.SinceDays,
 		State: account.SyncState, Full: full,
 	})
 	if err != nil {

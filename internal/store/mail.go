@@ -12,22 +12,27 @@ import (
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
 )
 
-const mailAccountColumns = `id,owner_id,name,email,imap_host,imap_port,imap_tls,username,password_cipher,folders_json,since_days,enabled,auto_import,mapping_json,defaults_json,type_defaults_json,sync_state_json,last_sync_at,last_error,created_at,updated_at`
+const mailAccountColumns = `id,owner_id,name,email,imap_host,imap_port,imap_tls,username,provider,password_cipher,oauth_refresh_cipher,oauth_access_cipher,oauth_expires_at,oauth_scope,folders_json,since_days,enabled,auto_import,mapping_json,defaults_json,type_defaults_json,sync_state_json,last_sync_at,last_error,created_at,updated_at`
 
 func scanMailAccount(row rowScanner) (domain.MailAccount, error) {
 	var a domain.MailAccount
 	var tls, enabled, autoImport int
 	var folders, mapping, defaults, typeDefaults, syncState, lastError, created, updated string
-	var lastSyncNull sql.NullString
+	var lastSyncNull, oauthExpiresNull sql.NullString
 	if err := row.Scan(&a.ID, &a.OwnerID, &a.Name, &a.Email, &a.IMAPHost, &a.IMAPPort, &tls, &a.Username,
-		&a.PasswordCipher, &folders, &a.SinceDays, &enabled, &autoImport, &mapping, &defaults, &typeDefaults,
+		&a.Provider, &a.PasswordCipher, &a.OAuthRefreshCipher, &a.OAuthAccessCipher, &oauthExpiresNull, &a.OAuthScope,
+		&folders, &a.SinceDays, &enabled, &autoImport, &mapping, &defaults, &typeDefaults,
 		&syncState, &lastSyncNull, &lastError, &created, &updated); err != nil {
 		return domain.MailAccount{}, err
+	}
+	if a.Provider == "" {
+		a.Provider = "password"
 	}
 	a.IMAPTLS = tls != 0
 	a.Enabled = enabled != 0
 	a.AutoImport = autoImport != 0
 	a.HasPassword = a.PasswordCipher != ""
+	a.HasOAuth = a.OAuthRefreshCipher != "" || a.OAuthAccessCipher != ""
 	_ = json.Unmarshal([]byte(folders), &a.Folders)
 	if len(a.Folders) == 0 {
 		a.Folders = []string{"INBOX"}
@@ -42,6 +47,11 @@ func scanMailAccount(row rowScanner) (domain.MailAccount, error) {
 	if lastSyncNull.Valid && lastSyncNull.String != "" {
 		if t, err := time.Parse(time.RFC3339Nano, lastSyncNull.String); err == nil {
 			a.LastSyncAt = &t
+		}
+	}
+	if oauthExpiresNull.Valid && oauthExpiresNull.String != "" {
+		if t, err := time.Parse(time.RFC3339Nano, oauthExpiresNull.String); err == nil {
+			a.OAuthExpiresAt = &t
 		}
 	}
 	a.LastError = lastError
@@ -63,6 +73,9 @@ func (s *Store) CreateMailAccount(ctx context.Context, a domain.MailAccount) (do
 	if a.Username == "" {
 		a.Username = a.Email
 	}
+	if a.Provider == "" {
+		a.Provider = "password"
+	}
 	if len(a.Folders) == 0 {
 		a.Folders = []string{"INBOX"}
 	}
@@ -78,11 +91,13 @@ func (s *Store) CreateMailAccount(ctx context.Context, a domain.MailAccount) (do
 		a.SyncState = map[string]domain.MailFolderState{}
 	}
 	a.HasPassword = a.PasswordCipher != ""
+	a.HasOAuth = a.OAuthRefreshCipher != "" || a.OAuthAccessCipher != ""
 	err := s.exec(ctx, `INSERT INTO mail_accounts
-        (id,owner_id,name,email,imap_host,imap_port,imap_tls,username,password_cipher,folders_json,since_days,enabled,auto_import,mapping_json,defaults_json,type_defaults_json,sync_state_json,last_sync_at,last_error,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (id,owner_id,name,email,imap_host,imap_port,imap_tls,username,provider,password_cipher,oauth_refresh_cipher,oauth_access_cipher,oauth_expires_at,oauth_scope,folders_json,since_days,enabled,auto_import,mapping_json,defaults_json,type_defaults_json,sync_state_json,last_sync_at,last_error,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		a.ID, s.owner(ctx), a.Name, a.Email, a.IMAPHost, a.IMAPPort, boolInt(a.IMAPTLS), a.Username,
-		a.PasswordCipher, marshalImportJSON(a.Folders), a.SinceDays, boolInt(a.Enabled), boolInt(a.AutoImport),
+		a.Provider, a.PasswordCipher, a.OAuthRefreshCipher, a.OAuthAccessCipher, nullTimePtr(a.OAuthExpiresAt), a.OAuthScope,
+		marshalImportJSON(a.Folders), a.SinceDays, boolInt(a.Enabled), boolInt(a.AutoImport),
 		marshalImportJSON(a.Mapping), marshalImportJSON(a.Defaults), marshalImportJSON(a.TypeDefaults),
 		marshalImportJSON(a.SyncState), nullTimePtr(a.LastSyncAt), a.LastError,
 		a.CreatedAt.Format(time.RFC3339Nano), a.UpdatedAt.Format(time.RFC3339Nano))
@@ -96,16 +111,72 @@ func (s *Store) UpdateMailAccount(ctx context.Context, a domain.MailAccount) err
 	if a.SyncState == nil {
 		a.SyncState = map[string]domain.MailFolderState{}
 	}
+	if a.Provider == "" {
+		a.Provider = "password"
+	}
+	a.HasPassword = a.PasswordCipher != ""
+	a.HasOAuth = a.OAuthRefreshCipher != "" || a.OAuthAccessCipher != ""
 	a.UpdatedAt = time.Now().UTC()
 	return s.exec(ctx, `UPDATE mail_accounts SET
-        name=?,email=?,imap_host=?,imap_port=?,imap_tls=?,username=?,password_cipher=?,folders_json=?,since_days=?,
+        name=?,email=?,imap_host=?,imap_port=?,imap_tls=?,username=?,provider=?,password_cipher=?,
+        oauth_refresh_cipher=?,oauth_access_cipher=?,oauth_expires_at=?,oauth_scope=?,folders_json=?,since_days=?,
         enabled=?,auto_import=?,mapping_json=?,defaults_json=?,type_defaults_json=?,sync_state_json=?,last_sync_at=?,last_error=?,updated_at=?
         WHERE id=? AND owner_id=?`,
-		a.Name, a.Email, a.IMAPHost, a.IMAPPort, boolInt(a.IMAPTLS), a.Username, a.PasswordCipher,
+		a.Name, a.Email, a.IMAPHost, a.IMAPPort, boolInt(a.IMAPTLS), a.Username, a.Provider, a.PasswordCipher,
+		a.OAuthRefreshCipher, a.OAuthAccessCipher, nullTimePtr(a.OAuthExpiresAt), a.OAuthScope,
 		marshalImportJSON(a.Folders), a.SinceDays, boolInt(a.Enabled), boolInt(a.AutoImport),
 		marshalImportJSON(a.Mapping), marshalImportJSON(a.Defaults), marshalImportJSON(a.TypeDefaults),
 		marshalImportJSON(a.SyncState), nullTimePtr(a.LastSyncAt), a.LastError,
 		a.UpdatedAt.Format(time.RFC3339Nano), a.ID, s.owner(ctx))
+}
+
+// UpdateMailAccountOAuth persists refreshed OAuth tokens for an account.
+func (s *Store) UpdateMailAccountOAuth(ctx context.Context, id, accessCipher, refreshCipher string, expiresAt *time.Time, scope string) error {
+	return s.exec(ctx, `UPDATE mail_accounts SET oauth_access_cipher=?,oauth_refresh_cipher=?,oauth_expires_at=?,oauth_scope=?,updated_at=? WHERE id=? AND owner_id=?`,
+		accessCipher, refreshCipher, nullTimePtr(expiresAt), scope, time.Now().UTC().Format(time.RFC3339Nano), id, s.owner(ctx))
+}
+
+// GetMailAccountByProviderEmail finds an account for the current owner by
+// provider and email (case-insensitive).
+func (s *Store) GetMailAccountByProviderEmail(ctx context.Context, provider, email string) (domain.MailAccount, error) {
+	row := s.queryRow(ctx, `SELECT `+mailAccountColumns+` FROM mail_accounts WHERE owner_id=? AND provider=? AND lower(email)=lower(?) ORDER BY created_at LIMIT 1`,
+		s.owner(ctx), provider, email)
+	return scanMailAccount(row)
+}
+
+// CreateMailOAuthState stores a one-time OAuth state value scoped to the
+// current owner. Expired states are pruned opportunistically.
+func (s *Store) CreateMailOAuthState(ctx context.Context, state, provider, redirectURI string, expiresAt time.Time) error {
+	now := time.Now().UTC()
+	_ = s.exec(ctx, `DELETE FROM mail_oauth_states WHERE expires_at <= ?`, now.Format(time.RFC3339Nano))
+	return s.exec(ctx, `INSERT INTO mail_oauth_states(state,owner_id,provider,redirect_uri,expires_at,created_at) VALUES (?,?,?,?,?,?)`,
+		state, s.owner(ctx), provider, redirectURI, expiresAt.UTC().Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+}
+
+// ConsumeMailOAuthState atomically reads and deletes a non-expired state.
+func (s *Store) ConsumeMailOAuthState(ctx context.Context, state string) (domain.MailOAuthState, error) {
+	var out domain.MailOAuthState
+	var expires, created string
+	expired := false
+	err := s.withTx(ctx, func(tx *Store) error {
+		if err := tx.queryRow(ctx, `SELECT state,owner_id,provider,redirect_uri,expires_at,created_at FROM mail_oauth_states WHERE state=?`, state).
+			Scan(&out.State, &out.OwnerID, &out.Provider, &out.RedirectURI, &expires, &created); err != nil {
+			return err
+		}
+		out.ExpiresAt, _ = time.Parse(time.RFC3339Nano, expires)
+		out.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		if !out.ExpiresAt.After(time.Now().UTC()) {
+			expired = true
+		}
+		return tx.exec(ctx, `DELETE FROM mail_oauth_states WHERE state=?`, state)
+	})
+	if err != nil {
+		return domain.MailOAuthState{}, err
+	}
+	if expired {
+		return domain.MailOAuthState{}, sql.ErrNoRows
+	}
+	return out, nil
 }
 
 func (s *Store) UpdateMailAccountSync(ctx context.Context, id string, state map[string]domain.MailFolderState, lastSync time.Time, lastError string) error {

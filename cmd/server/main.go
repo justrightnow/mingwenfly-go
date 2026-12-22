@@ -19,6 +19,7 @@ import (
 	"github.com/justrightnow/mingwenfly-go/internal/config"
 	"github.com/justrightnow/mingwenfly-go/internal/docs"
 	"github.com/justrightnow/mingwenfly-go/internal/mailbox"
+	"github.com/justrightnow/mingwenfly-go/internal/mailoauth"
 	"github.com/justrightnow/mingwenfly-go/internal/notify"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
@@ -59,7 +60,13 @@ func main() {
 		WithWebhook(&notify.Webhook{URL: cfg.WebhookURL, Secret: cfg.WebhookSecret}).
 		WithBootstrapAuth(cfg.BootstrapEmail, cfg.BootstrapPassword).
 		WithUploadDir(cfg.UploadDir).
-		WithMailKey(mailKey)
+		WithMailKey(mailKey).
+		WithMailOAuthConfig(mailoauth.DefaultConfig(
+			cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret,
+			cfg.MicrosoftOAuthClientID, cfg.MicrosoftOAuthClientSecret,
+			cfg.MailOAuthRedirectURL,
+		)).
+		WithMailOAuthFrontendURL(cfg.MailOAuthFrontendURL)
 	st.RequireAuth(cfg.BootstrapEmail != "" && cfg.BootstrapPassword != "")
 	appCtx, cancelApp := context.WithCancel(context.Background())
 	defer cancelApp()

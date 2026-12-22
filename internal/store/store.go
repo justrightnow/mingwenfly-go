@@ -204,6 +204,11 @@ func (s *Store) migrate(ctx context.Context) error {
 		{"transaction_links", "owner_id", "TEXT NOT NULL DEFAULT ''"},
 		{"transactions", "pair_id", "TEXT NOT NULL DEFAULT ''"},
 		{"users", "totp_last_used", "BIGINT NOT NULL DEFAULT 0"},
+		{"mail_accounts", "provider", "TEXT NOT NULL DEFAULT 'password'"},
+		{"mail_accounts", "oauth_refresh_cipher", "TEXT NOT NULL DEFAULT ''"},
+		{"mail_accounts", "oauth_access_cipher", "TEXT NOT NULL DEFAULT ''"},
+		{"mail_accounts", "oauth_expires_at", "TEXT"},
+		{"mail_accounts", "oauth_scope", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.column, c.ddl); err != nil {

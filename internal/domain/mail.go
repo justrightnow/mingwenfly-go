@@ -12,28 +12,45 @@ type MailFolderState struct {
 // MailAccount is a configured IMAP mailbox used for bill synchronization.
 // PasswordCipher is never serialized in API responses.
 type MailAccount struct {
-	ID             string                       `json:"id"`
-	OwnerID        string                       `json:"-"`
-	Name           string                       `json:"name"`
-	Email          string                       `json:"email"`
-	IMAPHost       string                       `json:"imap_host"`
-	IMAPPort       int                          `json:"imap_port"`
-	IMAPTLS        bool                         `json:"imap_tls"`
-	Username       string                       `json:"username"`
-	PasswordCipher string                       `json:"-"`
-	HasPassword    bool                         `json:"has_password"`
-	Folders        []string                     `json:"folders"`
-	SinceDays      int                          `json:"since_days"`
-	Enabled        bool                         `json:"enabled"`
-	AutoImport     bool                         `json:"auto_import"`
-	Mapping        map[string]string            `json:"mapping,omitempty"`
-	Defaults       map[string]string            `json:"defaults,omitempty"`
-	TypeDefaults   map[string]map[string]string `json:"type_defaults,omitempty"`
-	SyncState      map[string]MailFolderState   `json:"sync_state,omitempty"`
-	LastSyncAt     *time.Time                   `json:"last_sync_at,omitempty"`
-	LastError      string                       `json:"last_error,omitempty"`
-	CreatedAt      time.Time                    `json:"created_at"`
-	UpdatedAt      time.Time                    `json:"updated_at"`
+	ID                 string                       `json:"id"`
+	OwnerID            string                       `json:"-"`
+	Name               string                       `json:"name"`
+	Email              string                       `json:"email"`
+	IMAPHost           string                       `json:"imap_host"`
+	IMAPPort           int                          `json:"imap_port"`
+	IMAPTLS            bool                         `json:"imap_tls"`
+	Username           string                       `json:"username"`
+	Provider           string                       `json:"provider"`
+	PasswordCipher     string                       `json:"-"`
+	HasPassword        bool                         `json:"has_password"`
+	OAuthRefreshCipher string                       `json:"-"`
+	OAuthAccessCipher  string                       `json:"-"`
+	OAuthExpiresAt     *time.Time                   `json:"oauth_expires_at,omitempty"`
+	OAuthScope         string                       `json:"oauth_scope,omitempty"`
+	HasOAuth           bool                         `json:"has_oauth"`
+	Folders            []string                     `json:"folders"`
+	SinceDays          int                          `json:"since_days"`
+	Enabled            bool                         `json:"enabled"`
+	AutoImport         bool                         `json:"auto_import"`
+	Mapping            map[string]string            `json:"mapping,omitempty"`
+	Defaults           map[string]string            `json:"defaults,omitempty"`
+	TypeDefaults       map[string]map[string]string `json:"type_defaults,omitempty"`
+	SyncState          map[string]MailFolderState   `json:"sync_state,omitempty"`
+	LastSyncAt         *time.Time                   `json:"last_sync_at,omitempty"`
+	LastError          string                       `json:"last_error,omitempty"`
+	CreatedAt          time.Time                    `json:"created_at"`
+	UpdatedAt          time.Time                    `json:"updated_at"`
+}
+
+// MailOAuthState is a one-time CSRF/state record for an OAuth authorization
+// flow. It is deleted when consumed or when it expires.
+type MailOAuthState struct {
+	State       string    `json:"state"`
+	OwnerID     string    `json:"owner_id"`
+	Provider    string    `json:"provider"`
+	RedirectURI string    `json:"redirect_uri"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // MailMessage records one synchronized email that contained bill attachments.

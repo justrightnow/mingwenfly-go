@@ -25,6 +25,11 @@ Base path: `/api/v1`
 - `POST /accounts/{id}/balance` — signed manual balance adjustment
 - `POST /transfers` — account-to-account transfer with insufficient-funds check
 - `POST /transactions/import` — import CSV rows; flexible/Firefly-style headers, resolves accounts/categories/tags by id or name, creates missing categories/tags, skips duplicates by default (`allow_duplicates=true` to override), returns import summary
+- `GET/POST /mail/accounts`, `PUT/DELETE /mail/accounts/{id}` — manage IMAP mailbox accounts (password/app-password or Gmail/Outlook OAuth)
+- `POST /mail/accounts/{id}/sync` — sync one mailbox now (`?full=1` re-fetches history); `GET /mail/messages`, `GET /mail/messages/{id}` — synchronized bill emails and CSV/TSV attachments
+- `POST /mail/attachments/{id}/preview`, `POST /mail/attachments/{id}/import` — preview and import a mailbox attachment through the import workbench
+- `POST /mail/oauth/{provider}/start` — create a one-time OAuth state and return the Gmail (`gmail`) or Outlook (`outlook`) authorization URL; requires `GOOGLE_OAUTH_CLIENT_ID`/`GOOGLE_OAUTH_CLIENT_SECRET` or `MICROSOFT_OAUTH_CLIENT_ID`/`MICROSOFT_OAUTH_CLIENT_SECRET`
+- `GET /mail/oauth/callback` — public OAuth callback; exchanges the code, resolves the mailbox email, encrypts tokens, creates/updates the account, and redirects to the SPA `/mail` page
 - `GET /transactions/export` — export one row per transaction group as CSV; supports the same filters as `GET /transactions`
 - `POST /rules`, `GET /rules`, `GET /rules/{id}`, `PUT /rules/{id}`, `DELETE /rules/{id}`, `POST /rules/test`, `POST /rules/run` (`rule_id`, `dry_run`)
 - `POST /rule-groups`, `GET /rule-groups`, `PUT /rule-groups/{id}`, `DELETE /rule-groups/{id}`

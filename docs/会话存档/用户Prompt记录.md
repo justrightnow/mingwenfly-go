@@ -488,3 +488,19 @@ Contributors 也去掉 claude
 ```text
 下一步实现邮箱自动同步。
 ```
+
+### 29. 支持 Gmail/Outlook OAuth
+
+- 日期时间：2026-12-22 22:00 +0800
+- 所属会话存档：[代码库历史与架构分析](2026-12-21-代码库历史与架构分析.md)
+- 任务类型：功能开发
+- 涉及模块：邮箱同步、IMAP、XOAUTH2、Gmail/Outlook OAuth、凭证加密、API、Web 前端、文档
+- 是否涉及代码修改：是
+- 状态：已完成
+- 关键词/标签：Gmail、Outlook、OAuth2、XOAUTH2、IMAP、refresh token、state、AES-GCM、MAIL_OAUTH_REDIRECT_URL
+- 关联 PR/Issue：无
+- 备注：实现 `internal/mailoauth` 授权码流程与令牌刷新、Gmail/Outlook 默认作用域与 IMAP 端点；新增 OAuth 字段/一次性 state 表与迁移；IMAP 支持 XOAUTH2 SASL；新增 start 与公开 callback API，回调创建/更新账号并加密保存令牌；同步自动刷新过期令牌；前端新增 Gmail/Outlook 授权按钮、回调提示与 OAuth 账号展示；补充 OAuth 客户端、API、XOAUTH2 测试；`go test ./...`、`go vet ./...`、前端构建均通过
+
+```text
+支持 Gmail/Outlook OAuth
+```

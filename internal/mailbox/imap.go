@@ -22,6 +22,7 @@ import (
 	"github.com/emersion/go-imap/client"
 	"github.com/emersion/go-message/charset"
 	"github.com/emersion/go-message/mail"
+	"github.com/emersion/go-sasl"
 	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
@@ -38,16 +39,37 @@ const (
 
 // AccountConfig is the decrypted configuration used for one IMAP sync.
 type AccountConfig struct {
-	Email     string
-	Host      string
-	Port      int
-	TLS       bool
-	Username  string
-	Password  string
-	Folders   []string
-	SinceDays int
-	State     map[string]domain.MailFolderState
-	Full      bool
+	Email       string
+	Host        string
+	Port        int
+	TLS         bool
+	Username    string
+	AuthType    string // "password" (default) or "xoauth2"
+	Password    string
+	AccessToken string
+	Folders     []string
+	SinceDays   int
+	State       map[string]domain.MailFolderState
+	Full        bool
+}
+
+// xoauth2Client implements the XOAUTH2 SASL mechanism used by Gmail and
+// Outlook IMAP.
+type xoauth2Client struct {
+	username string
+	token    string
+}
+
+var _ sasl.Client = (*xoauth2Client)(nil)
+
+func (a *xoauth2Client) Start() (string, []byte, error) {
+	return "XOAUTH2", []byte("user=" + a.username + "\x01auth=Bearer " + a.token + "\x01\x01"), nil
+}
+
+func (a *xoauth2Client) Next(challenge []byte) ([]byte, error) {
+	// Servers send a base64-encoded error challenge when the token is
+	// rejected; an empty response lets the server finish with NO.
+	return []byte{}, nil
 }
 
 // Attachment is a CSV/TSV bill extracted from an email.
@@ -124,8 +146,21 @@ func (f *IMAPFetcher) Fetch(ctx context.Context, cfg AccountConfig) (FetchResult
 	if strings.TrimSpace(cfg.Email) == "" && strings.TrimSpace(cfg.Username) == "" {
 		return FetchResult{}, errors.New("mailbox email or username is required")
 	}
-	if cfg.Password == "" {
-		return FetchResult{}, errors.New("mailbox password is required")
+	authType := strings.ToLower(strings.TrimSpace(cfg.AuthType))
+	if authType == "" {
+		authType = "password"
+	}
+	switch authType {
+	case "password":
+		if cfg.Password == "" {
+			return FetchResult{}, errors.New("mailbox password is required")
+		}
+	case "xoauth2":
+		if cfg.AccessToken == "" {
+			return FetchResult{}, errors.New("mailbox OAuth access token is required")
+		}
+	default:
+		return FetchResult{}, fmt.Errorf("unsupported mailbox auth type %q", cfg.AuthType)
 	}
 	port := cfg.Port
 	if port <= 0 {
@@ -153,7 +188,11 @@ func (f *IMAPFetcher) Fetch(ctx context.Context, cfg AccountConfig) (FetchResult
 	}
 	defer func() { _ = c.Logout() }()
 	c.Timeout = f.timeout()
-	if err := c.Login(username, cfg.Password); err != nil {
+	if authType == "xoauth2" {
+		if err := c.Authenticate(&xoauth2Client{username: username, token: cfg.AccessToken}); err != nil {
+			return FetchResult{}, fmt.Errorf("IMAP XOAUTH2 登录失败: %w", err)
+		}
+	} else if err := c.Login(username, cfg.Password); err != nil {
 		return FetchResult{}, fmt.Errorf("IMAP 登录失败: %w", err)
 	}
 	folders := cfg.Folders

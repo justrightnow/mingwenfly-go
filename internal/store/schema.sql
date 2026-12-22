@@ -294,7 +294,12 @@ CREATE TABLE IF NOT EXISTS mail_accounts (
     imap_port INTEGER NOT NULL DEFAULT 993,
     imap_tls INTEGER NOT NULL DEFAULT 1,
     username TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL DEFAULT 'password',
     password_cipher TEXT NOT NULL DEFAULT '',
+    oauth_refresh_cipher TEXT NOT NULL DEFAULT '',
+    oauth_access_cipher TEXT NOT NULL DEFAULT '',
+    oauth_expires_at TEXT,
+    oauth_scope TEXT NOT NULL DEFAULT '',
     folders_json TEXT NOT NULL DEFAULT '["INBOX"]',
     since_days INTEGER NOT NULL DEFAULT 30,
     enabled INTEGER NOT NULL DEFAULT 1,
@@ -309,6 +314,17 @@ CREATE TABLE IF NOT EXISTS mail_accounts (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_mail_accounts_owner ON mail_accounts(owner_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS mail_oauth_states (
+    state TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mail_oauth_states_owner ON mail_oauth_states(owner_id);
+CREATE INDEX IF NOT EXISTS idx_mail_oauth_states_expires ON mail_oauth_states(expires_at);
 
 CREATE TABLE IF NOT EXISTS mail_messages (
     id TEXT PRIMARY KEY,

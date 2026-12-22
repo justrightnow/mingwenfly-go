@@ -36,7 +36,8 @@ type Store interface {
 func Middleware(st Store, bootstrapEmail, bootstrapPassword string, bootstrapAllowed bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/v1/auth/register" || r.URL.Path == "/api/v1/auth/login" {
+			if r.URL.Path == "/api/v1/auth/register" || r.URL.Path == "/api/v1/auth/login" ||
+				r.URL.Path == "/api/v1/mail/oauth/callback" {
 				next.ServeHTTP(w, r)
 				return
 			}

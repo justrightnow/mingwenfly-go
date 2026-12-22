@@ -152,6 +152,8 @@ export interface MailFolderState {
   last_sync_at: string;
 }
 
+export type MailOAuthProvider = 'gmail' | 'outlook';
+
 export interface MailAccount {
   id: string;
   name: string;
@@ -160,7 +162,11 @@ export interface MailAccount {
   imap_port: number;
   imap_tls: boolean;
   username: string;
+  provider?: 'password' | MailOAuthProvider | string;
   has_password: boolean;
+  has_oauth?: boolean;
+  oauth_expires_at?: string;
+  oauth_scope?: string;
   folders: string[];
   since_days: number;
   enabled: boolean;
@@ -608,6 +614,8 @@ export const api = {
   deleteMailAccount: (id: string) => request<void>(`/mail/accounts/${id}`, { method: 'DELETE' }),
   syncMailAccount: (id: string, full = false) =>
     request<MailSyncResult>(`/mail/accounts/${id}/sync${full ? '?full=1' : ''}`, { method: 'POST' }),
+  startMailOAuth: (provider: MailOAuthProvider) =>
+    request<{ provider: string; auth_url: string }>(`/mail/oauth/${provider}/start`, { method: 'POST' }),
   mailMessages: (accountId?: string, limit?: number) =>
     list<MailMessage>(`/mail/messages${buildQuery({ account_id: accountId, limit })}`),
   mailMessage: (id: string) => request<MailMessage>(`/mail/messages/${id}`),

@@ -152,3 +152,25 @@ func TestParseMessageDecodesGB18030CSV(t *testing.T) {
 		t.Fatalf("unexpected decoded attachment: %+v", msg.Attachments)
 	}
 }
+
+func TestXOAuth2ClientPayload(t *testing.T) {
+	client := &xoauth2Client{username: "bills@example.com", token: "access-token"}
+	mech, ir, err := client.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mech != "XOAUTH2" {
+		t.Fatalf("mechanism = %q, want XOAUTH2", mech)
+	}
+	want := "user=bills@example.com\x01auth=Bearer access-token\x01\x01"
+	if string(ir) != want {
+		t.Fatalf("initial response = %q, want %q", string(ir), want)
+	}
+	reply, err := client.Next([]byte("error challenge"))
+	if err != nil {
+		t.Fatalf("Next error: %v", err)
+	}
+	if len(reply) != 0 {
+		t.Fatalf("Next response = %q, want empty", string(reply))
+	}
+}

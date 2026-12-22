@@ -7,6 +7,7 @@ import {
   type MailAccountInput,
   type MailAttachment,
   type MailMessage,
+  type MailOAuthProvider,
   type TransactionType,
 } from '../api';
 import { errorMessage, formatDateTime, transactionTypeLabels } from '../format';
@@ -63,6 +64,27 @@ const emptyForm: AccountForm = {
   ignore_source_account: false,
   ignore_destination_account: false,
 };
+
+function mailProviderLabel(provider?: string): string {
+  switch (provider) {
+    case 'gmail':
+      return 'Gmail';
+    case 'outlook':
+      return 'Outlook';
+    default:
+      return '密码';
+  }
+}
+
+function oauthProviderName(provider: string | null | undefined): string {
+  if (provider === 'gmail') return 'Gmail';
+  if (provider === 'outlook') return 'Outlook';
+  return '邮箱';
+}
+
+function isOAuthAccount(account: MailAccount | null): boolean {
+  return Boolean(account && (account.provider === 'gmail' || account.provider === 'outlook' || account.has_oauth));
+}
 
 function attachmentStatusLabel(status: string): string {
   switch (status) {
@@ -151,6 +173,7 @@ export function MailPage() {
   const [notice, setNotice] = useState('');
   const [syncing, setSyncing] = useState('');
   const [importingId, setImportingId] = useState('');
+  const [oauthStarting, setOauthStarting] = useState<MailOAuthProvider | ''>('');
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<MailAccount | null>(null);
@@ -186,6 +209,21 @@ export function MailPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get('oauth');
+    const oauthError = params.get('oauth_error');
+    const provider = params.get('provider');
+    if (!status && !oauthError) return;
+    if (status === 'success') {
+      setNotice(`${oauthProviderName(provider)} 授权成功，邮箱账号已添加，可点击“同步”拉取账单`);
+    }
+    if (oauthError) {
+      setError(`邮箱授权失败：${oauthError}`);
+    }
+    window.history.replaceState({}, '', '/mail');
+  }, []);
 
   function accountName(id: string): string {
     return accounts.find((a) => a.id === id)?.name || id;
@@ -258,7 +296,7 @@ export function MailPage() {
         defaults: form.currency.trim() ? { currency: form.currency.trim().toUpperCase() } : {},
         type_defaults: buildTypeDefaults(form),
       };
-      if (form.password.trim()) input.password = form.password;
+      if (form.password.trim() && !isOAuthAccount(editingAccount)) input.password = form.password;
       if (editingAccount) {
         await api.updateMailAccount(editingAccount.id, input);
         setNotice(`已更新邮箱「${input.name || input.email}」`);
@@ -272,6 +310,19 @@ export function MailPage() {
       setError(errorMessage(err));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function startOAuth(provider: MailOAuthProvider) {
+    setOauthStarting(provider);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.startMailOAuth(provider);
+      window.location.assign(res.auth_url);
+    } catch (err) {
+      setError(errorMessage(err));
+      setOauthStarting('');
     }
   }
 
@@ -361,9 +412,27 @@ export function MailPage() {
         index="12"
         eyebrow="MAIL / 邮箱"
         title="邮箱账单同步"
-        description="配置 IMAP 邮箱后自动拉取历史与增量邮件，提取 CSV/TSV 账单附件。附件先进入待确认队列，预览后再入账；也可开启自动导入。"
+        description="配置 IMAP 邮箱后自动拉取历史与增量邮件，提取 CSV/TSV 账单附件。支持 Gmail / Outlook OAuth 授权，也支持普通 IMAP 应用专用密码。附件先进入待确认队列，预览后再入账；也可开启自动导入。"
         actions={
-          <Button onClick={openCreateAccount}>添加邮箱</Button>
+          <>
+            <Button
+              variant="secondary"
+              loading={oauthStarting === 'gmail'}
+              disabled={oauthStarting !== '' && oauthStarting !== 'gmail'}
+              onClick={() => void startOAuth('gmail')}
+            >
+              Gmail 授权
+            </Button>
+            <Button
+              variant="secondary"
+              loading={oauthStarting === 'outlook'}
+              disabled={oauthStarting !== '' && oauthStarting !== 'outlook'}
+              onClick={() => void startOAuth('outlook')}
+            >
+              Outlook 授权
+            </Button>
+            <Button onClick={openCreateAccount}>添加邮箱</Button>
+          </>
         }
       />
 
@@ -375,7 +444,7 @@ export function MailPage() {
           <div>
             <h2 style={{ fontSize: 18 }}>邮箱账号</h2>
             <p className="small" style={{ color: 'var(--muted)' }}>
-              密码使用服务端密钥加密保存；建议使用邮箱应用专用密码。后台按 MAIL_SYNC_INTERVAL 自动同步。
+              密码和 OAuth 令牌均使用服务端密钥加密保存；Gmail / Outlook 可通过上方授权按钮连接（需服务端配置 OAuth Client ID/Secret），其他邮箱建议使用应用专用密码。后台按 MAIL_SYNC_INTERVAL 自动同步。
             </p>
           </div>
         </div>
@@ -404,7 +473,10 @@ export function MailPage() {
                   <tr key={account.id}>
                     <td>
                       <span className="cell-strong">{account.name || account.email}</span>
-                      <span className="cell-sub">{account.email}</span>
+                      <span className="cell-sub">
+                        {account.email}
+                        {isOAuthAccount(account) ? ` · ${mailProviderLabel(account.provider)} OAuth` : ' · IMAP 密码'}
+                      </span>
                     </td>
                     <td>
                       <span className="mono small">
@@ -418,6 +490,9 @@ export function MailPage() {
                       <span className={account.enabled ? 'badge badge--tx-deposit' : 'badge'}>
                         {account.enabled ? '已启用' : '已停用'}
                       </span>
+                      {isOAuthAccount(account) ? (
+                        <span className="badge badge--tx-transfer">{mailProviderLabel(account.provider)} OAuth</span>
+                      ) : null}
                       {account.auto_import ? <span className="badge badge--tx-opening_balance">自动导入</span> : null}
                       {account.last_error ? (
                         <span className="cell-sub" style={{ color: 'var(--negative)' }}>
@@ -574,6 +649,11 @@ export function MailPage() {
         }
       >
         <div style={{ display: 'grid', gap: 14 }}>
+          {isOAuthAccount(editingAccount) ? (
+            <Notice tone="success">
+              此邮箱通过 {mailProviderLabel(editingAccount?.provider)} OAuth 授权，无需填写密码。授权令牌已加密保存；如需更换账号或重新授权，请关闭后点击页面上方的授权按钮。
+            </Notice>
+          ) : null}
           <div className="form-grid">
             <Field label="名称">
               <Input
@@ -587,6 +667,7 @@ export function MailPage() {
                 type="email"
                 value={form.email}
                 placeholder="me@example.com"
+                disabled={isOAuthAccount(editingAccount)}
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
               />
             </Field>
@@ -611,14 +692,16 @@ export function MailPage() {
                 onChange={(e) => setForm({ ...form, username: e.target.value })}
               />
             </Field>
-            <Field label="密码 / 应用专用密码" hint={editingAccount ? '留空保持不变' : 'QQ/163/Gmail 建议使用应用专用密码'}>
-              <Input
-                type="password"
-                value={form.password}
-                placeholder={editingAccount ? '留空保持不变' : '应用专用密码'}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-              />
-            </Field>
+            {!isOAuthAccount(editingAccount) ? (
+              <Field label="密码 / 应用专用密码" hint={editingAccount ? '留空保持不变' : 'QQ/163 等邮箱建议使用应用专用密码'}>
+                <Input
+                  type="password"
+                  value={form.password}
+                  placeholder={editingAccount ? '留空保持不变' : '应用专用密码'}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                />
+              </Field>
+            ) : null}
             <Field label="文件夹" hint="逗号分隔，默认 INBOX">
               <Input
                 value={form.folders}

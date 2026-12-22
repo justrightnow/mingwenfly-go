@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
@@ -12,28 +13,32 @@ import (
 	"github.com/justrightnow/mingwenfly-go/internal/auth"
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
 	"github.com/justrightnow/mingwenfly-go/internal/mailbox"
+	"github.com/justrightnow/mingwenfly-go/internal/mailoauth"
 	"github.com/justrightnow/mingwenfly-go/internal/notify"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
 
 // Server exposes the REST API.
 type Server struct {
-	store             *store.Store
-	webhook           *notify.Webhook
-	authStore         auth.Store
-	bootstrapEmail    string
-	bootstrapPassword string
-	uploadDir         string
-	version           string
-	mailKey           []byte
-	mailFetcher       mailbox.Fetcher
-	mailSyncMu        sync.Mutex
+	store                *store.Store
+	webhook              *notify.Webhook
+	authStore            auth.Store
+	bootstrapEmail       string
+	bootstrapPassword    string
+	uploadDir            string
+	version              string
+	mailKey              []byte
+	mailFetcher          mailbox.Fetcher
+	mailSyncMu           sync.Mutex
+	mailOAuth            *mailoauth.Client
+	mailOAuthFrontendURL string
 }
 
 func New(s *store.Store) *Server {
 	return &Server{
 		store: s, webhook: &notify.Webhook{}, authStore: s, uploadDir: "data/uploads", version: "dev",
 		mailFetcher: mailbox.NewIMAPFetcher(),
+		mailOAuth:   mailoauth.New(mailoauth.DefaultConfig("", "", "", "", "")),
 	}
 }
 
@@ -81,6 +86,19 @@ func (s *Server) WithMailFetcher(fetcher mailbox.Fetcher) *Server {
 	if fetcher != nil {
 		s.mailFetcher = fetcher
 	}
+	return s
+}
+
+// WithMailOAuthConfig configures Gmail/Outlook OAuth client credentials and
+// endpoints. Tests can point the provider endpoints at httptest servers.
+func (s *Server) WithMailOAuthConfig(cfg mailoauth.Config) *Server {
+	s.mailOAuth = mailoauth.New(cfg)
+	return s
+}
+
+// WithMailOAuthFrontendURL sets the SPA base URL used after the OAuth callback.
+func (s *Server) WithMailOAuthFrontendURL(url string) *Server {
+	s.mailOAuthFrontendURL = strings.TrimSpace(url)
 	return s
 }
 
@@ -157,6 +175,8 @@ func (s *Server) Router() http.Handler {
 		r.Put("/mail/accounts/{id}", s.updateMailAccount)
 		r.Delete("/mail/accounts/{id}", s.deleteMailAccount)
 		r.Post("/mail/accounts/{id}/sync", s.syncMailAccount)
+		r.Get("/mail/oauth/callback", s.mailOAuthCallback)
+		r.Post("/mail/oauth/{provider}/start", s.startMailOAuth)
 		r.Get("/mail/messages", s.listMailMessages)
 		r.Get("/mail/messages/{id}", s.getMailMessage)
 		r.Post("/mail/attachments/{id}/preview", s.previewMailAttachment)

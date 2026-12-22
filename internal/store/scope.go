@@ -35,7 +35,7 @@ func (s *Store) ClaimUnownedData(ctx context.Context, ownerID string) error {
 		"audit_log", "rules", "recurrences", "attachments", "rule_groups",
 		"transaction_links", "webhooks", "webhook_deliveries", "notifications",
 		"import_batches", "import_rows",
-		"mail_accounts", "mail_messages", "mail_attachments",
+		"mail_accounts", "mail_messages", "mail_attachments", "mail_oauth_states",
 	}
 	for _, table := range tables {
 		if err := s.exec(ctx, `UPDATE `+table+` SET owner_id=? WHERE owner_id=''`, ownerID); err != nil {
@@ -167,7 +167,7 @@ func (s *Store) DeleteUserData(ctx context.Context, ownerID string) error {
 		"piggy_banks", "audit_log", "rules", "recurrences", "attachments", "rule_groups",
 		"transaction_links", "webhook_deliveries", "webhooks", "notifications",
 		"import_rows", "import_batches",
-		"mail_attachments", "mail_messages", "mail_accounts",
+		"mail_attachments", "mail_messages", "mail_oauth_states", "mail_accounts",
 	}
 	for _, table := range tables {
 		if table == "transaction_tags" {
