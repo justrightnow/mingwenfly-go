@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
@@ -143,15 +144,9 @@ func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		all, err := tx.ListTransactions(ctx)
+		lines, err := tx.queryTransactions(ctx, `group_id=? AND owner_id=? AND deleted_at IS NULL`, row.GroupID, s.owner(ctx))
 		if err != nil {
 			return err
-		}
-		lines := make([]domain.Transaction, 0, 2)
-		for _, line := range all {
-			if line.GroupID == row.GroupID {
-				lines = append(lines, line)
-			}
 		}
 		if len(lines) == 0 {
 			return nil
@@ -172,19 +167,40 @@ func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 	})
 }
 
-func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {
-	rows, err := s.query(ctx, `SELECT id,group_id,pair_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,reconciled,recurrence_id,created_at,updated_at,deleted_at FROM transactions WHERE owner_id=? ORDER BY tx_date DESC, created_at DESC`, s.owner(ctx))
+// txRow mirrors one transactions row while scanning.
+type txRow struct {
+	id, groupID, pairID, typ, sourceID, targetID, amount, currency, description, date, created string
+	category, budget, externalID, piggyBankID, recurrenceID, updated, deleted                  sql.NullString
+	notes                                                                                      string
+	cleared, reconciled                                                                        int
+}
+
+const txSelectColumns = `id,group_id,pair_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,reconciled,recurrence_id,created_at,updated_at,deleted_at`
+
+// queryTransactions loads transactions matching where (using the unqualified
+// columns of transactions) and attaches all tags in one additional query
+// instead of one query per row.
+func (s *Store) queryTransactions(ctx context.Context, where string, args ...any) ([]domain.Transaction, error) {
+	return s.queryTransactionsSQL(ctx, where, args, `tx_date DESC, created_at DESC`, 0, 0)
+}
+
+func (s *Store) queryTransactionsSQL(ctx context.Context, where string, args []any, orderBy string, limit, offset int) ([]domain.Transaction, error) {
+	query := `SELECT ` + txSelectColumns + ` FROM transactions WHERE ` + where + ` ORDER BY ` + orderBy
+	queryArgs := append([]any(nil), args...)
+	if limit > 0 {
+		query += ` LIMIT ? OFFSET ?`
+		queryArgs = append(queryArgs, limit, offset)
+	} else if offset > 0 {
+		if s.pg {
+			query += ` OFFSET ?`
+		} else {
+			query += ` LIMIT -1 OFFSET ?`
+		}
+		queryArgs = append(queryArgs, offset)
+	}
+	rows, err := s.query(ctx, query, queryArgs...)
 	if err != nil {
 		return nil, err
-	}
-	// Materialize the outer rows before issuing per-transaction tag queries:
-	// :memory: SQLite is configured with a single connection.
-	type txRow struct {
-		id, groupID, pairID, typ, sourceID, targetID, amount, currency, description, date, created string
-		category, budget, externalID, piggyBankID, recurrenceID, updated, deleted          sql.NullString
-		notes                                                                              string
-		cleared                                                                            int
-		reconciled                                                                         int
 	}
 	var raw []txRow
 	for rows.Next() {
@@ -200,11 +216,40 @@ func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, err
 		return nil, err
 	}
 	rows.Close()
-	var out []domain.Transaction
-	for _, r := range raw {
-		if r.deleted.Valid {
-			continue
+	if len(raw) == 0 {
+		return nil, nil
+	}
+
+	tags := make(map[string][]string, len(raw))
+	for start := 0; start < len(raw); start += 500 {
+		end := min(start+500, len(raw))
+		placeholders := make([]string, end-start)
+		chunkArgs := make([]any, end-start)
+		for i := start; i < end; i++ {
+			placeholders[i-start] = `?`
+			chunkArgs[i-start] = raw[i].id
 		}
+		tagRows, err := s.query(ctx, `SELECT transaction_id, tag_id FROM transaction_tags WHERE transaction_id IN (`+strings.Join(placeholders, `,`)+`) ORDER BY transaction_id, tag_id`, chunkArgs...)
+		if err != nil {
+			return nil, err
+		}
+		for tagRows.Next() {
+			var txID, tagID string
+			if err := tagRows.Scan(&txID, &tagID); err != nil {
+				tagRows.Close()
+				return nil, err
+			}
+			tags[txID] = append(tags[txID], tagID)
+		}
+		if err := tagRows.Err(); err != nil {
+			tagRows.Close()
+			return nil, err
+		}
+		tagRows.Close()
+	}
+
+	out := make([]domain.Transaction, 0, len(raw))
+	for _, r := range raw {
 		var tx domain.Transaction
 		tx.ID, tx.GroupID, tx.PairID, tx.SourceID, tx.TargetID, tx.Description = r.id, r.groupID, r.pairID, r.sourceID, r.targetID, r.description
 		tx.Type = domain.TransactionType(r.typ)
@@ -222,25 +267,112 @@ func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, err
 		tx.Cleared = r.cleared != 0
 		tx.Reconciled = r.reconciled != 0
 		tx.RecurrenceID = r.recurrenceID.String
+		tx.Deleted = r.deleted.Valid
 		if r.updated.Valid {
 			tx.UpdatedAt, _ = time.Parse(time.RFC3339Nano, r.updated.String)
 		}
-		tagRows, err := s.query(ctx, `SELECT tag_id FROM transaction_tags WHERE transaction_id=?`, tx.ID)
-		if err != nil {
-			return nil, err
-		}
-		for tagRows.Next() {
-			var id string
-			if err := tagRows.Scan(&id); err != nil {
-				tagRows.Close()
-				return nil, err
-			}
-			tx.TagIDs = append(tx.TagIDs, id)
-		}
-		tagRows.Close()
+		tx.TagIDs = tags[tx.ID]
 		out = append(out, tx)
 	}
 	return out, nil
+}
+
+// TransactionListOptions describes the server-side filter, sort and page for
+// GET /transactions. Pushing these into SQL avoids loading and tagging the
+// whole journal for every paginated request.
+type TransactionListOptions struct {
+	AccountID  string
+	Type       string
+	CategoryID string
+	TagID      string
+	BudgetID   string
+	DateFrom   string
+	DateTo     string
+	Search     string
+	Sort       string
+	Order      string
+	Limit      int
+	Offset     int
+}
+
+// ListTransactionsPage returns one page of active transactions and the total
+// number of matching rows. Filtering/sorting/pagination happen in SQL and tags
+// are loaded only for the rows on the page.
+func (s *Store) ListTransactionsPage(ctx context.Context, opts TransactionListOptions) ([]domain.Transaction, int, error) {
+	where := []string{`owner_id=?`, `deleted_at IS NULL`}
+	args := []any{s.owner(ctx)}
+	if opts.AccountID != "" {
+		where = append(where, `(source_id=? OR target_id=?)`)
+		args = append(args, opts.AccountID, opts.AccountID)
+	}
+	if opts.Type != "" {
+		where = append(where, `type=?`)
+		args = append(args, opts.Type)
+	}
+	if opts.CategoryID != "" {
+		where = append(where, `category_id=?`)
+		args = append(args, opts.CategoryID)
+	}
+	if opts.BudgetID != "" {
+		where = append(where, `budget_id=?`)
+		args = append(args, opts.BudgetID)
+	}
+	if opts.TagID != "" {
+		where = append(where, `EXISTS (SELECT 1 FROM transaction_tags tt WHERE tt.transaction_id=transactions.id AND tt.tag_id=?)`)
+		args = append(args, opts.TagID)
+	}
+	if opts.DateFrom != "" {
+		where = append(where, `substr(tx_date,1,10) >= ?`)
+		args = append(args, opts.DateFrom)
+	}
+	if opts.DateTo != "" {
+		where = append(where, `substr(tx_date,1,10) <= ?`)
+		args = append(args, opts.DateTo)
+	}
+	if opts.Search != "" {
+		where = append(where, `instr(lower(description || ' ' || notes || ' ' || COALESCE(external_id,'') || ' ' || COALESCE(category_id,'') || ' ' || source_id || ' ' || target_id), ?) > 0`)
+		args = append(args, strings.ToLower(opts.Search))
+	}
+	whereSQL := strings.Join(where, ` AND `)
+	var total int
+	if err := s.queryRow(ctx, `SELECT COUNT(*) FROM transactions WHERE `+whereSQL, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return []domain.Transaction{}, 0, nil
+	}
+
+	direction := `ASC`
+	if strings.EqualFold(opts.Order, "desc") {
+		direction = `DESC`
+	}
+	orderBy := `tx_date DESC, created_at DESC`
+	switch opts.Sort {
+	case "":
+		// preserve the default journal order
+	case "amount":
+		orderBy = `CAST(amount AS REAL) ` + direction + `, tx_date DESC, created_at DESC`
+	case "description":
+		orderBy = `lower(description) ` + direction + `, tx_date DESC, created_at DESC`
+	case "created_at":
+		orderBy = `created_at ` + direction + `, tx_date DESC, created_at DESC`
+	case "type":
+		orderBy = `type ` + direction + `, tx_date DESC, created_at DESC`
+	default:
+		orderBy = `tx_date ` + direction + `, created_at DESC`
+	}
+	page, err := s.queryTransactionsSQL(ctx, whereSQL, args, orderBy, opts.Limit, opts.Offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	if page == nil {
+		page = []domain.Transaction{}
+	}
+	return page, total, nil
+}
+
+func (s *Store) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {
+	return s.queryTransactions(ctx, `owner_id=? AND deleted_at IS NULL`, s.owner(ctx))
 }
 
 // UpdateTransactionMetadata persists rule-mutable fields for one journal line.
@@ -270,12 +402,12 @@ func (s *Store) ReplaceTransactionTags(ctx context.Context, txID string, tagIDs 
 func (s *Store) UpdateTransactionPair(ctx context.Context, groupID, oldPairKey string, updated domain.Transaction, replaceTags bool) (int, error) {
 	count := 0
 	err := s.withTx(ctx, func(tx *Store) error {
-		all, err := tx.ListTransactions(ctx)
+		all, err := tx.queryTransactions(ctx, `group_id=? AND owner_id=? AND deleted_at IS NULL`, groupID, s.owner(ctx))
 		if err != nil {
 			return err
 		}
 		for _, line := range all {
-			if line.GroupID != groupID || line.PairKey() != oldPairKey {
+			if line.PairKey() != oldPairKey {
 				continue
 			}
 			line.Description, line.CategoryID, line.BudgetID = updated.Description, updated.CategoryID, updated.BudgetID
@@ -318,15 +450,9 @@ func (s *Store) RestoreTransaction(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		deleted, err := tx.ListDeletedTransactions(ctx)
+		lines, err := tx.queryTransactions(ctx, `group_id=? AND owner_id=? AND deleted_at IS NOT NULL`, row.GroupID, s.owner(ctx))
 		if err != nil {
 			return err
-		}
-		lines := make([]domain.Transaction, 0, 2)
-		for _, line := range deleted {
-			if line.GroupID == row.GroupID {
-				lines = append(lines, line)
-			}
 		}
 		if len(lines) == 0 {
 			return nil
@@ -350,62 +476,8 @@ func (s *Store) ListDeletedTransactions(ctx context.Context) ([]domain.Transacti
 }
 
 func (s *Store) listTransactionsByDeletedState(ctx context.Context, deleted bool) ([]domain.Transaction, error) {
-	comparison := "IS NULL"
 	if deleted {
-		comparison = "IS NOT NULL"
+		return s.queryTransactions(ctx, `owner_id=? AND deleted_at IS NOT NULL`, s.owner(ctx))
 	}
-	rows, err := s.query(ctx, `SELECT id,group_id,pair_id,type,source_id,target_id,amount,currency,description,tx_date,category_id,budget_id,external_id,notes,piggy_bank_id,cleared,reconciled,recurrence_id,created_at,updated_at,deleted_at FROM transactions WHERE deleted_at `+comparison+` AND owner_id=? ORDER BY tx_date DESC, created_at DESC`, s.owner(ctx))
-	if err != nil {
-		return nil, err
-	}
-	// Materialize rows before per-transaction tag lookups with SQLite's single connection.
-	type txRow struct {
-		id, groupID, pairID, typ, sourceID, targetID, amount, currency, description, date, created string
-		category, budget, externalID, piggyBankID, recurrenceID, updated, deleted          sql.NullString
-		notes                                                                              string
-		cleared                                                                            int
-		reconciled                                                                         int
-	}
-	var raw []txRow
-	for rows.Next() {
-		var r txRow
-		if err := rows.Scan(&r.id, &r.groupID, &r.pairID, &r.typ, &r.sourceID, &r.targetID, &r.amount, &r.currency, &r.description, &r.date, &r.category, &r.budget, &r.externalID, &r.notes, &r.piggyBankID, &r.cleared, &r.reconciled, &r.recurrenceID, &r.created, &r.updated, &r.deleted); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		raw = append(raw, r)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	out := make([]domain.Transaction, 0, len(raw))
-	for _, r := range raw {
-		tx := domain.Transaction{ID: r.id, GroupID: r.groupID, PairID: r.pairID, SourceID: r.sourceID, TargetID: r.targetID, Description: r.description, Type: domain.TransactionType(r.typ), CategoryID: r.category.String, BudgetID: r.budget.String, ExternalID: r.externalID.String, Notes: r.notes, PiggyBankID: r.piggyBankID.String, Cleared: r.cleared != 0, Reconciled: r.reconciled != 0, RecurrenceID: r.recurrenceID.String, Deleted: deleted}
-		tx.Amount, err = domain.NewMoney(r.amount, r.currency)
-		if err != nil {
-			return nil, err
-		}
-		tx.Date, _ = time.Parse(time.RFC3339, r.date)
-		tx.CreatedAt, _ = time.Parse(time.RFC3339Nano, r.created)
-		if r.updated.Valid {
-			tx.UpdatedAt, _ = time.Parse(time.RFC3339Nano, r.updated.String)
-		}
-		tagRows, err := s.query(ctx, `SELECT tag_id FROM transaction_tags WHERE transaction_id=?`, tx.ID)
-		if err != nil {
-			return nil, err
-		}
-		for tagRows.Next() {
-			var tagID string
-			if err := tagRows.Scan(&tagID); err != nil {
-				tagRows.Close()
-				return nil, err
-			}
-			tx.TagIDs = append(tx.TagIDs, tagID)
-		}
-		tagRows.Close()
-		out = append(out, tx)
-	}
-	return out, nil
+	return s.queryTransactions(ctx, `owner_id=? AND deleted_at IS NULL`, s.owner(ctx))
 }

@@ -15,13 +15,8 @@ func (s *Store) CreateUser(ctx context.Context, email, passwordHash, role string
 	id := uuid.NewString()
 	err := s.exec(ctx, `INSERT INTO users(id,email,password_hash,role,created_at) VALUES (?,?,?,?,?)`,
 		id, email, passwordHash, role, time.Now().UTC().Format(time.RFC3339Nano))
-	if err == nil {
-		s.hasUsers = true
-	}
 	return id, err
 }
-
-func (s *Store) HasUsers() bool { return s.hasUsers }
 
 // RegisterUser creates a user and, when it is the very first account, makes it
 // admin and claims legacy unowned data in the same transaction. The users
@@ -51,12 +46,8 @@ func (s *Store) RegisterUser(ctx context.Context, email, passwordHash string) (i
 				return err
 			}
 		}
-		tx.hasUsers = true
 		return nil
 	})
-	if err == nil {
-		s.hasUsers = true
-	}
 	return id, role, first, err
 }
 
@@ -86,11 +77,6 @@ func (s *Store) SetupTOTPSecret(ctx context.Context, userID, secret string) erro
 func (s *Store) RequireAuth(required bool) { s.requireAuth = required }
 
 func (s *Store) AuthRequired() bool { return s.requireAuth }
-
-func (s *Store) hasAnyUser(ctx context.Context) bool {
-	var id string
-	return s.db.QueryRowContext(ctx, `SELECT id FROM users LIMIT 1`).Scan(&id) == nil
-}
 
 func (s *Store) UserByEmail(ctx context.Context, email string) (string, string, string, error) {
 	var id, hash, role string
@@ -128,17 +114,6 @@ func (s *Store) ListTokens(ctx context.Context, userID string) ([]domain.APIToke
 
 func (s *Store) RevokeToken(ctx context.Context, userID, tokenID string) error {
 	return s.exec(ctx, `UPDATE api_tokens SET revoked=1 WHERE id=? AND user_id=?`, tokenID, userID)
-}
-
-func (s *Store) SetTOTPSecret(ctx context.Context, userID, secret string, enabled bool) error {
-	return s.exec(ctx, `UPDATE users SET totp_secret=?,totp_enabled=? WHERE id=?`, nullString(secret), enabled, userID)
-}
-
-func (s *Store) UserTOTP(ctx context.Context, userID string) (string, bool, error) {
-	var secret sql.NullString
-	var enabled int
-	err := s.queryRow(ctx, `SELECT totp_secret,totp_enabled FROM users WHERE id=?`, userID).Scan(&secret, &enabled)
-	return secret.String, enabled != 0, err
 }
 
 // VerifyLoginTOTP checks a login TOTP code under a row lock. When TOTP is

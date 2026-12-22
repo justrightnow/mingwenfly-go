@@ -35,25 +35,32 @@ func (s *Store) scanTransactionLink(scan func(dest ...any) error) (domain.Transa
 	return link, nil
 }
 
-// GetTransactionLink returns one link owned by the current scope.
+// activeLinkClause restricts links to pairs whose two transactions are both
+// active (not soft-deleted). Links are retained so restoring a transaction
+// makes its links visible again.
+const activeLinkClause = ` EXISTS (SELECT 1 FROM transactions f WHERE f.id=l.from_transaction_id AND f.owner_id=? AND f.deleted_at IS NULL)
+ AND EXISTS (SELECT 1 FROM transactions t WHERE t.id=l.to_transaction_id AND t.owner_id=? AND t.deleted_at IS NULL)`
+
+// GetTransactionLink returns one visible link owned by the current scope.
 func (s *Store) GetTransactionLink(ctx context.Context, id string) (domain.TransactionLink, error) {
-	row := s.queryRow(ctx, `SELECT id,from_transaction_id,to_transaction_id,link_type,notes,created_at FROM transaction_links WHERE id=? AND owner_id=?`, id, s.owner(ctx))
+	row := s.queryRow(ctx, `SELECT l.id,l.from_transaction_id,l.to_transaction_id,l.link_type,l.notes,l.created_at FROM transaction_links l WHERE l.id=? AND l.owner_id=? AND`+activeLinkClause, id, s.owner(ctx), s.owner(ctx), s.owner(ctx))
 	return s.scanTransactionLink(row.Scan)
 }
 
-// ListTransactionLinks lists links, optionally filtered by transaction ID or type.
+// ListTransactionLinks lists visible links, optionally filtered by transaction
+// ID or type.
 func (s *Store) ListTransactionLinks(ctx context.Context, transactionID, linkType string) ([]domain.TransactionLink, error) {
-	query := `SELECT id,from_transaction_id,to_transaction_id,link_type,notes,created_at FROM transaction_links WHERE owner_id=?`
-	args := []any{s.owner(ctx)}
+	query := `SELECT l.id,l.from_transaction_id,l.to_transaction_id,l.link_type,l.notes,l.created_at FROM transaction_links l WHERE l.owner_id=? AND` + activeLinkClause
+	args := []any{s.owner(ctx), s.owner(ctx), s.owner(ctx)}
 	if transactionID != "" {
-		query += ` AND (from_transaction_id=? OR to_transaction_id=?)`
+		query += ` AND (l.from_transaction_id=? OR l.to_transaction_id=?)`
 		args = append(args, transactionID, transactionID)
 	}
 	if linkType != "" {
-		query += ` AND link_type=?`
+		query += ` AND l.link_type=?`
 		args = append(args, linkType)
 	}
-	query += ` ORDER BY created_at DESC`
+	query += ` ORDER BY l.created_at DESC`
 	rows, err := s.query(ctx, query, args...)
 	if err != nil {
 		return nil, err

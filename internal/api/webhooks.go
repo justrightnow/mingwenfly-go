@@ -323,7 +323,7 @@ func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) readNotification(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.MarkNotificationRead(r.Context(), chi.URLParam(r, "id"), true); err != nil {
+	if err := s.store.MarkNotificationRead(r.Context(), chi.URLParam(r, "id")); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

@@ -67,6 +67,7 @@ CREATE INDEX IF NOT EXISTS idx_transactions_group ON transactions(group_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(tx_date);
 CREATE INDEX IF NOT EXISTS idx_transactions_external_id ON transactions(external_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_deleted ON transactions(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_transactions_owner_deleted_date ON transactions(owner_id, deleted_at, tx_date DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_transactions_piggy_bank ON transactions(piggy_bank_id);
 
 CREATE TABLE IF NOT EXISTS piggy_banks (

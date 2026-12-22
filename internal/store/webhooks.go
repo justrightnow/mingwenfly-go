@@ -226,8 +226,8 @@ func (s *Store) ListNotifications(ctx context.Context, unreadOnly bool, limit in
 	return out, rows.Err()
 }
 
-func (s *Store) MarkNotificationRead(ctx context.Context, id string, read bool) error {
-	return s.exec(ctx, `UPDATE notifications SET read=? WHERE id=? AND owner_id=?`, boolInt(read), id, s.owner(ctx))
+func (s *Store) MarkNotificationRead(ctx context.Context, id string) error {
+	return s.exec(ctx, `UPDATE notifications SET read=1 WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 }
 
 func (s *Store) MarkAllNotificationsRead(ctx context.Context) error {

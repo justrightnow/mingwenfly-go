@@ -150,24 +150,6 @@ func normalizeAutoBudget(typ, amount, period, fallbackAmount string) (string, st
 	return "reset", amount, period, nil
 }
 
-func nextBudgetPeriod(end time.Time, period string) (time.Time, time.Time) {
-	start := end.UTC().Add(time.Second)
-	var next time.Time
-	switch period {
-	case "daily":
-		next = start.AddDate(0, 0, 1)
-	case "weekly":
-		next = start.AddDate(0, 0, 7)
-	case "monthly":
-		next = start.AddDate(0, 1, 0)
-	case "quarterly":
-		next = start.AddDate(0, 3, 0)
-	default:
-		next = start.AddDate(1, 0, 0)
-	}
-	return start, next.Add(-time.Second)
-}
-
 // advanceBudgetPeriod returns the period containing now after advancing an
 // expired period end. Daily/weekly steps are computed arithmetically so very
 // old budgets cannot exhaust a fixed loop cap; calendar months preserve the

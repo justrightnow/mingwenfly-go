@@ -16,6 +16,7 @@ import (
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
 	"github.com/justrightnow/mingwenfly-go/internal/ledger"
 	"github.com/justrightnow/mingwenfly-go/internal/rules"
+	"github.com/justrightnow/mingwenfly-go/internal/store"
 	"github.com/shopspring/decimal"
 )
 
@@ -437,6 +438,44 @@ func (s *Server) listDeletedTransactions(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	opts := parseListOptions(q)
+	// SQLite lower() only folds ASCII. Keep exact Go lowercasing semantics for
+	// non-ASCII search terms by using the in-memory path in that rare case.
+	if !isASCII(opts.search) {
+		s.listTransactionsInMemory(w, r, opts)
+		return
+	}
+	dateFrom := q.Get("date_from")
+	if len(dateFrom) > 10 {
+		dateFrom = dateFrom[:10]
+	}
+	dateTo := q.Get("date_to")
+	if len(dateTo) > 10 {
+		dateTo = dateTo[:10]
+	}
+	page, total, err := s.store.ListTransactionsPage(r.Context(), store.TransactionListOptions{
+		AccountID: q.Get("account_id"), Type: q.Get("type"), CategoryID: q.Get("category_id"),
+		TagID: q.Get("tag_id"), BudgetID: q.Get("budget_id"), DateFrom: dateFrom, DateTo: dateTo,
+		Search: opts.search, Sort: opts.sort, Order: opts.order, Limit: opts.limit, Offset: opts.offset,
+	})
+	if err != nil {
+		writeErr(w, 500, err)
+		return
+	}
+	writeListJSON(w, page, total)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) listTransactionsInMemory(w http.ResponseWriter, r *http.Request, opts listOptions) {
 	out, err := s.store.ListTransactions(r.Context())
 	if err != nil {
 		writeErr(w, 500, err)
@@ -444,7 +483,6 @@ func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	out = filterTransactions(out, q)
-	opts := parseListOptions(q)
 	less := func(a, b domain.Transaction) bool {
 		switch opts.sort {
 		case "amount":

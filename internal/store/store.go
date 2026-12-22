@@ -18,15 +18,11 @@ import (
 //go:embed schema.sql
 var schema string
 
-//go:embed schema_postgres.sql
-var pgSchema string
-
 // Store persists finance data.
 type Store struct {
 	db          *sql.DB
 	tx          *sql.Tx
 	pg          bool
-	hasUsers    bool
 	requireAuth bool
 }
 
@@ -50,21 +46,19 @@ func Open(ctx context.Context, driver, dsn string) (*Store, error) {
 		if err := st.migrate(ctx); err != nil {
 			return nil, fmt.Errorf("migrate sqlite schema: %w", err)
 		}
-		st.hasUsers = st.hasAnyUser(ctx)
 		return st, nil
 	case "postgres":
 		db, err := sql.Open("pgx", dsn)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := db.ExecContext(ctx, pgSchema); err != nil {
+		if _, err := db.ExecContext(ctx, schema); err != nil {
 			return nil, fmt.Errorf("init postgres schema: %w", err)
 		}
 		st := &Store{db: db, pg: true}
 		if err := st.migrate(ctx); err != nil {
 			return nil, fmt.Errorf("migrate postgres schema: %w", err)
 		}
-		st.hasUsers = st.hasAnyUser(ctx)
 		return st, nil
 	default:
 		return nil, fmt.Errorf("unknown DB_DRIVER %q", driver)
@@ -226,6 +220,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_owner_name ON categories(owner_id, name)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_owner_name ON tags(owner_id, name)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_rule_groups_owner_name ON rule_groups(owner_id, name)`,
+		`CREATE INDEX IF NOT EXISTS idx_transactions_owner_deleted_date ON transactions(owner_id, deleted_at, tx_date DESC, created_at DESC)`,
 	}
 	for _, table := range []string{"accounts", "categories", "tags", "budgets", "transactions", "piggy_banks", "audit_log", "rules", "recurrences", "attachments", "rule_groups", "webhooks", "webhook_deliveries", "notifications", "transaction_links"} {
 		indexes = append(indexes, `CREATE INDEX IF NOT EXISTS idx_`+table+`_owner ON `+table+`(owner_id)`)

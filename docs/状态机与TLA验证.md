@@ -35,17 +35,20 @@ TLA_JAR=/tmp/tla/tla2tools.jar specs/tla/run-tlc.sh
 | 7 | 用户引导与角色 | 首注册 → 管理员 + 认领遗留数据；角色变更/删除用户 | 并发首注册只产生一个管理员；系统始终至少保留一个管理员 | `AuthInvariants` | `store/users.go`、`store/scope.go`、`api/auth.go`、`api/users.go` |
 | 8 | TOTP 生命周期 | setup（生成密钥）→ enable（校验码）→ login（校验并消费） | 已启用后 setup 不得静默关闭；同一时间步验证码不可重放 | `TOTPSetup`、`TOTPReplay` | `internal/auth/auth.go`、`store/users.go`、`api/auth.go` |
 | 9 | API Token | 创建 → 使用鉴权 → 撤销 | 撤销后不可再认证；token 仅存哈希 | （由 auth 中间件查询约束） | `store/users.go`、`auth/auth.go` |
-| 10 | 规则引擎与规则组 | 规则创建/更新/启停 → 组启停 → 创建时触发 / 批量 run / dry-run | 规则标志可真正由 true 变 false/清空；组更新不丢失未提交字段；删组清理引用 | 逻辑由测试覆盖（`TestBudgetRolloverBeyondOldCapAndRuleFlagUpdates`、`TestReferentialCleanupOnDeletesAndRuleGroupPartialUpdate`） | `api/rules.go`、`store/rules.go` |
-| 11 | 分类/标签/预算引用 | 创建 → 交易引用 → 删除 | 删除后不留下悬空引用；标签关联与标签本体原子删除 | 由测试覆盖（同上） | `store/categories.go`、`store/budgets.go`、`store/rules.go` |
+| 10 | 规则引擎与规则组 | 规则创建/更新/启停 → 组启停 → 创建时触发 / 批量 run / dry-run | 规则标志可真正由 true 变 false/清空；组更新不丢失未提交字段；删组清理引用 | `RuleFlags` + 属性测试 | `api/rules.go`、`store/rules.go` |
+| 11 | 分类/标签/预算引用 | 创建 → 交易引用 → 删除 | 删除后不留下悬空引用；标签关联与标签本体原子删除 | `ReferentialIntegrity` + 属性测试 | `store/categories.go`、`store/budgets.go`、`store/rules.go` |
 | 12 | Webhook 投递 | 待投递 → 最多 3 次重试 → 记录成功/失败 → 失败通知；手动 redeliver | 尝试次数有界；记录必有尝试；失败通知不超投递数；请求取消不丢记录 | `WebhookDelivery` | `api/webhooks.go`、`notify/webhook.go` |
-| 13 | 附件生命周期 | 上传临时文件 → 写文件 → 建 DB 记录；删除 DB 记录 + 删文件 | 失败/删除不遗留孤儿文件；删除失败不丢 DB 记录 | 代码加固（`api/attachments.go`） | `api/attachments.go`、`store/attachments.go` |
-| 14 | CSV 导入 | 解析行 → 解析/创建分类标签预算 → 去重 → 创建交易 → 汇总 | 单行错误不产生半成品交易；重复规则一致 | 代码加固（`api/transactions_csv.go`） | `api/transactions_csv.go`、`internal/csvio` |
-| 15 | 通知 | 未读 → 已读 / 全部已读 / 删除 | 读取状态单调（仅未读→已读） | 现有实现 + 测试覆盖 | `api/webhooks.go`、`store/notifications.go` |
-| 16 | 交易关联 | 创建关联（双方有效）→ 查询 → 删除 | 已删除交易不可建立/查询关联；关联随交易生命周期保持可解释 | 测试覆盖（`TestDeletedTransactionIsImmutable`） | `api/links.go`、`store/links.go` |
+| 13 | 附件生命周期 | 上传临时文件 → 写文件 → 建 DB 记录；删除 DB 记录 + 删文件 | 失败/删除不遗留孤儿文件；删除失败不丢 DB 记录 | `AttachmentLifecycle` + 属性测试 | `api/attachments.go`、`store/attachments.go` |
+| 14 | CSV 导入 | 解析行 → 解析/创建分类标签预算 → 去重 → 创建交易 → 汇总 | 单行错误不产生半成品交易；重复规则一致 | `CSVRowAtomicity` + 属性测试 | `api/transactions_csv.go`、`internal/csvio` |
+| 15 | 通知 | 未读 → 已读 / 全部已读 / 删除 | 读取状态单调（仅未读→已读） | `NotificationRead` + 属性测试 | `api/webhooks.go`、`store/webhooks.go` |
+| 16 | 交易关联 | 创建关联（双方有效）→ 查询 → 删除 | 已删除交易不可建立/查询关联；关联随交易生命周期保持可解释 | `TransactionLinks` + 属性测试 | `api/links.go`、`store/links.go` |
+| 17 | 账户生命周期 | 创建 → 编辑初始余额/币种 → 删除 | 余额 = 初始余额 + 分录净额；被引用不可删除/改币种 | `AccountLifecycle` + 属性测试 | `store/accounts.go`、`api/accounts.go` |
+| 18 | 存钱罐 | 创建 → 存入/取出 | 保留金额非负；账户余额 + 保留金额守恒 | `PiggyBank` + 属性测试 | `store/piggy.go`、`api/piggy.go` |
+| 19 | API Token | 创建 → 鉴权 → 撤销 | 撤销后不可再认证 | `TokenRevocation` + 属性测试 | `store/users.go`、`auth/auth.go` |
 
 ## 3. TLA+ 模型与穷举结果
 
-所有配置由 `specs/tla/run-tlc.sh` 调用 TLC 2026.12.16.022133 执行 BFS 穷举；共 24 个配置，全部符合预期：
+所有配置由 `specs/tla/run-tlc.sh` 调用 TLC 2026.12.16.022133 执行 BFS 穷举；共 43 个配置（22 个反例 + 21 个通过），全部符合预期。下表列出原有 24 个配置，新增配置见 `specs/tla/README.md`：
 
 | 配置 | 预期 | 实际 | 反例/结果 |
 | --- | --- | --- | --- |
@@ -73,6 +76,15 @@ TLA_JAR=/tmp/tla/tla2tools.jar specs/tla/run-tlc.sh
 | `TransferOverdraft_buggy` | VIOLATED | VIOLATED | `NoOverdraft`：并发检查后透支 |
 | `TransferOverdraft_fixed` | PASS | PASS | 转账事务内校验并扣款 |
 | `WebhookDelivery` | PASS | PASS | 重试/记录/通知/重发不变量全部满足 |
+| `ReferentialIntegrity_buggy` / `_fixed` | VIOLATED / PASS | VIOLATED / PASS | 删除实体未清引用留下悬空引用；修复后同事务清理 |
+| `RuleFlags_buggy` / `_fixed` | VIOLATED / PASS | VIOLATED / PASS | 布尔标志无法 true→false / 清空组；修复后持久化 false 与空组 |
+| `AccountLifecycle_delete_buggy` / `_balance_buggy` / `_currency_buggy` / `_fixed` | VIOLATED / PASS | VIOLATED / PASS | 未校验引用删除、初始余额编辑不同步、有交易改币种；修复后三项均满足 |
+| `AttachmentLifecycle_buggy` / `_fixed` | VIOLATED / PASS | VIOLATED / PASS | 上传失败留文件、先删记录后删文件失败留孤儿文件；修复后无孤儿文件 |
+| `CSVRowAtomicity_buggy` / `_fixed` | VIOLATED / PASS | VIOLATED / PASS | 先建交易后标签失败产生缺标签交易；修复后先校验再创建 |
+| `TransactionLinks_buggy` / `_fixed` | VIOLATED / PASS | VIOLATED / PASS | 软删除交易的关联仍可查询；修复后只返回两端均有效的关联 |
+| `NotificationRead_buggy` / `_fixed` | VIOLATED / PASS | VIOLATED / PASS | 已读可被改回未读；修复后 store 只允许标记已读 |
+| `TokenRevocation` | PASS | PASS | 撤销后不可认证，鉴权蕴含 token 有效 |
+| `PiggyBank_buggy` / `_fixed` | VIOLATED / PASS | VIOLATED / PASS | 超额取出使保留金额为负；修复后保留金额非负且账户+保留金额守恒 |
 
 ## 4. 发现并修复的缺陷
 
@@ -117,15 +129,22 @@ TLA_JAR=/tmp/tla/tla2tools.jar specs/tla/run-tlc.sh
 - **Webhook 取消上下文**：投递记录与失败通知使用 `context.WithoutCancel` 持久化，客户端断开不会丢失投递状态。
 - **附件**：上传失败/建记录失败删除临时文件；删除附件先删文件失败则保留记录，成功后再删记录。
 - **CSV 标签解析**：标签解析失败时整行记错并跳过，不再创建缺少部分标签的交易。
+- **交易关联可见性**：`ListTransactionLinks`/`GetTransactionLink` 过滤两端交易均已软删除的关联；交易恢复后关联重新可见。
+- **通知已读单调**：`MarkNotificationRead` 移除可传 `false` 的参数，只允许未读→已读。
 - **审计与测试**：新增 `internal/api/state_machine_test.go` 覆盖拆分身份、周期并发、TOTP 登录/重放/setup 守卫、
   首注册/最后管理员并发、已删除交易不可变、余额/存钱罐并发、预算滚动与规则标志、账户更新/删除不变量、引用清理与规则组局部更新。
+  新增 `internal/api/property_test.go`、`internal/auth/property_test.go`、`internal/store/property_test.go` 将上述每个已修复缺陷
+  转为随机化属性测试（共 12 组属性，覆盖账本生命周期、删除不可变、周期 exactly-once、余额/存钱罐守恒、首注册/最后管理员、
+  预算滚动与规则标志、引用清理与账户不变量、账本修复幂等、Webhook 投递有界、TOTP setup/重放/RFC 向量、CSV 原子行与去重、
+  附件生命周期、交易关联可见性）。
 
 ## 5. 验证
 
-- `go test ./...`：全部通过
+- `go test ./...`：全部通过（含新增属性测试）
 - `go vet ./...`：通过
 - `cd web && npm run build`：通过
-- `TLA_JAR=/tmp/tla/tla2tools.jar specs/tla/run-tlc.sh`：24 个配置全部符合预期（12 反例 + 12 通过）
+- `TLA_JAR=/tmp/tla/tla2tools.jar specs/tla/run-tlc.sh`：43 个配置全部符合预期（22 反例 + 21 通过）
+- 性能基准：`go test ./internal/store ./internal/api -run '^$' -bench .` 结果见 `docs/性能与属性测试报告.md`
 
 ## 6. 已知边界与后续
 

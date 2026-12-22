@@ -110,10 +110,6 @@ func (s *Store) ListRecurrences(ctx context.Context) ([]domain.Recurrence, error
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateRecurrenceNextDate(ctx context.Context, id string, next time.Time) error {
-	return s.exec(ctx, `UPDATE recurrences SET next_date=? WHERE id=? AND owner_id=?`, next.Format(time.RFC3339), id, s.owner(ctx))
-}
-
 func (s *Store) updateRecurrenceRow(ctx context.Context, r domain.Recurrence) (domain.Recurrence, error) {
 	r = normalizeRecurrenceDefaults(r)
 	err := s.exec(ctx, `UPDATE recurrences SET name=?,type=?,source_id=?,target_id=?,amount=?,currency=?,description=?,category_id=?,start_date=?,interval_days=?,next_date=?,active=?,repeat_type=?,repeat_every=?,repeat_until=?,remaining_repetitions=? WHERE id=? AND owner_id=?`,

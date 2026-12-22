@@ -131,15 +131,3 @@ func (s *Store) MovePiggyBank(ctx context.Context, id string, deposit bool, delt
 	})
 	return out, err
 }
-
-func (s *Store) UpdatePiggyBankAmount(ctx context.Context, id string, delta decimal.Decimal) (domain.PiggyBank, error) {
-	deposit := delta.IsPositive()
-	if delta.IsZero() {
-		return domain.PiggyBank{}, errors.New("amount must be a positive decimal")
-	}
-	amount := delta
-	if amount.IsNegative() {
-		amount = amount.Neg()
-	}
-	return s.MovePiggyBank(ctx, id, deposit, amount)
-}

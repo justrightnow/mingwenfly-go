@@ -35,9 +35,19 @@ TLA_JAR=/tmp/tla/tla2tools.jar specs/tla/run-tlc.sh
 | `TOTPReplay` | TOTP 验证码消费 | `accepted <= 1` | 同一时间步验证码可被重放多次 | PASS |
 | `BudgetRollover` | 自动预算周期滚动 | `done => period = Now` | 固定迭代上限导致旧预算停留在过期周期 | PASS |
 | `WebhookDelivery` | Webhook 重试、记录与重发 | `attempts <= 3`、`recorded => attempts >= 1`、`notifications <= deliveries` | —（现有实现经模型检查通过） | PASS |
+| `ReferentialIntegrity` | 分类/标签/预算/规则组删除与引用清理 | `ref => entityExists` | 删除实体未清理引用，留下悬空引用 | PASS |
+| `RuleFlags` | 规则布尔标志与规则组清空 | `cleared => ~stop ∧ ~any ∧ group = 0` | 更新忽略 false / 空字符串，标志无法清除 | PASS |
+| `AccountLifecycle` | 账户初始余额编辑、币种变更、删除引用检查 | `balance = initial + net`、`referenced => exists`、`~changedWhileReferenced` | 未校验引用删除 / 编辑初始余额不同步 / 有交易时改币种 | PASS |
+| `AttachmentLifecycle` | 附件上传失败清理与删除顺序 | `fileExists => dbRecord` | 上传失败遗留文件；先删记录后删文件失败遗留孤儿文件 | PASS |
+| `CSVRowAtomicity` | CSV 行解析、标签解析与交易创建 | `txCreated => tagsResolved` | 先创建交易后标签解析失败，产生缺少标签的交易 | PASS |
+| `TransactionLinks` | 交易软删除与关联可见性 | `visible => bothEndpointsActive` | 已删除交易的关联仍可查询 | PASS |
+| `NotificationRead` | 通知已读状态 | `everRead => read` | 允许把已读通知改回未读 | PASS |
+| `TokenRevocation` | API Token 撤销与鉴权 | `revoked => ~authenticated`、`authenticated => active` | —（现有实现经模型检查通过） | PASS |
+| `PiggyBank` | 存钱罐存取与保留金额 | `reserved >= 0`、`account + reserved` 不变 | 超额取出使保留金额为负 | PASS |
 
-> 配置总数：24（12 个 buggy/crash/duplicate 反例 + 12 个 fixed/安全通过）。`AuthInvariants` 提供
-> bootstrap/lastAdmin × buggy/fixed 四个配置；`RecurrenceExecution` 提供 crash/duplicate/fixed 三个配置。
+> 配置总数：43（22 个 buggy/crash/duplicate 反例 + 21 个 fixed/安全通过）。`AuthInvariants` 提供
+> bootstrap/lastAdmin × buggy/fixed 四个配置；`RecurrenceExecution` 提供 crash/duplicate/fixed 三个配置；
+> `AccountLifecycle` 提供 delete/balance/currency 三个 buggy 配置与一个 fixed 配置。
 
 ## 模型与代码对应关系
 
@@ -51,5 +61,9 @@ TLA_JAR=/tmp/tla/tla2tools.jar specs/tla/run-tlc.sh
   `internal/store/budgets.go`（`AdvanceBudgetPeriod`）。
 - `LedgerRepair`：`internal/store/ledger_repair.go`（`ReconcileBalances` 表锁 + 单事务重算）。
 - `WebhookDelivery`：`internal/api/webhooks.go`（最多 3 次尝试、记录 delivery、失败通知、redeliver）。
+- `ReferentialIntegrity` / `RuleFlags` / `AccountLifecycle` / `PiggyBank`：`internal/store/categories.go`、
+  `budgets.go`、`rules.go`、`accounts.go`、`piggy.go` 与对应 API handler。
+- `AttachmentLifecycle` / `CSVRowAtomicity` / `TransactionLinks` / `NotificationRead` / `TokenRevocation`：
+  `internal/api/attachments.go`、`transactions_csv.go`、`links.go`、`store/links.go`、`store/webhooks.go`、`store/users.go`。
 
 更完整的状态机清单、缺陷与修复说明见仓库文档 `docs/状态机与TLA验证.md`。
