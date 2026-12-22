@@ -10,6 +10,7 @@ const navItems = [
   { to: '/recurrences', index: '06', label: '周期交易', sub: 'Recurrences' },
   { to: '/webhooks', index: '07', label: 'Webhook', sub: 'Webhooks' },
   { to: '/notifications', index: '08', label: '通知', sub: 'Notifications' },
+  { to: '/imports', index: '11', label: '导入', sub: 'Imports' },
 ];
 
 export function Layout({ onLogout }: { onLogout: () => void }) {

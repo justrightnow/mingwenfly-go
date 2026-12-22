@@ -11,6 +11,7 @@ import { RulesPage } from './pages/Rules';
 import { RecurrencesPage } from './pages/Recurrences';
 import { WebhooksPage } from './pages/Webhooks';
 import { NotificationsPage } from './pages/Notifications';
+import { ImportPage } from './pages/Import';
 
 type AuthState = 'checking' | 'ready' | 'login';
 
@@ -66,6 +67,7 @@ export default function App() {
           <Route path="/recurrences" element={<RecurrencesPage />} />
           <Route path="/webhooks" element={<WebhooksPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/imports" element={<ImportPage />} />
           <Route path="*" element={<Navigate to="/accounts" replace />} />
         </Route>
       </Routes>

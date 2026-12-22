@@ -151,20 +151,40 @@ func (s *Store) DeleteTransaction(ctx context.Context, id string) error {
 		if len(lines) == 0 {
 			return nil
 		}
-		deletedAt := time.Now().UTC().Format(time.RFC3339Nano)
-		// Soft-delete the whole group (including all splits) and reverse each
-		// movement pair once in the same transaction.
-		if err := tx.exec(ctx, `UPDATE transactions SET deleted_at=?,updated_at=? WHERE group_id=? AND owner_id=? AND deleted_at IS NULL`, deletedAt, deletedAt, row.GroupID, s.owner(ctx)); err != nil {
+		return tx.softDeleteLines(ctx, row.GroupID, lines)
+	})
+}
+
+// DeleteTransactionGroup soft-deletes all active lines in a transaction group.
+// It is used by import rollback and shares the same balance reversal rules as
+// DeleteTransaction.
+func (s *Store) DeleteTransactionGroup(ctx context.Context, groupID string) error {
+	return s.withTx(ctx, func(tx *Store) error {
+		lines, err := tx.queryTransactions(ctx, `group_id=? AND owner_id=? AND deleted_at IS NULL`, groupID, s.owner(ctx))
+		if err != nil {
 			return err
 		}
-		deltas := make(map[string]decimal.Decimal, len(lines))
-		for _, line := range uniquePairLines(lines) {
-			if d, ok := pairDeltas(line, -1); ok {
-				addDeltas(deltas, d)
-			}
+		if len(lines) == 0 {
+			return nil
 		}
-		return tx.applyBalanceDeltas(ctx, deltas)
+		return tx.softDeleteLines(ctx, groupID, lines)
 	})
+}
+
+func (s *Store) softDeleteLines(ctx context.Context, groupID string, lines []domain.Transaction) error {
+	deletedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	// Soft-delete the whole group (including all splits) and reverse each
+	// movement pair once in the same transaction.
+	if err := s.exec(ctx, `UPDATE transactions SET deleted_at=?,updated_at=? WHERE group_id=? AND owner_id=? AND deleted_at IS NULL`, deletedAt, deletedAt, groupID, s.owner(ctx)); err != nil {
+		return err
+	}
+	deltas := make(map[string]decimal.Decimal, len(lines))
+	for _, line := range uniquePairLines(lines) {
+		if d, ok := pairDeltas(line, -1); ok {
+			addDeltas(deltas, d)
+		}
+	}
+	return s.applyBalanceDeltas(ctx, deltas)
 }
 
 // txRow mirrors one transactions row while scanning.

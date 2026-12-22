@@ -40,6 +40,112 @@ export interface Transaction {
   updated_at?: string;
 }
 
+export interface ImportFieldMeta {
+  key: string;
+  label: string;
+  required: boolean;
+}
+
+export interface ImportParsedRow {
+  date: string;
+  type: string;
+  source_account: string;
+  destination_account: string;
+  amount: string;
+  currency: string;
+  description: string;
+  category: string;
+  budget: string;
+  notes: string;
+  external_id: string;
+  cleared: boolean;
+  reconciled: boolean;
+  tags?: string[];
+}
+
+export interface ImportPreviewRow {
+  row_number: number;
+  raw?: Record<string, string>;
+  parsed: ImportParsedRow;
+  errors?: string[];
+  status: 'ok' | 'error' | 'duplicate' | 'suspected_duplicate' | 'skip' | string;
+  duplicate_kind?: string;
+  duplicate_message?: string;
+  matched_group_id?: string;
+  skip?: boolean;
+  skip_reason?: string;
+}
+
+export interface ImportPreviewSummary {
+  ok: number;
+  errors: number;
+  exact_duplicates: number;
+  suspected_duplicates: number;
+  skipped: number;
+}
+
+export interface ImportPreview {
+  filename: string;
+  file_sha256?: string;
+  fields: ImportFieldMeta[];
+  headers: string[];
+  suggested_mapping: Record<string, string>;
+  mapping: Record<string, string>;
+  missing_fields?: string[];
+  defaults?: Record<string, string>;
+  type_defaults?: Record<string, Record<string, string>>;
+  total_rows: number;
+  truncated: boolean;
+  rows: ImportPreviewRow[];
+  summary: ImportPreviewSummary;
+}
+
+export interface ImportRow {
+  id?: string;
+  batch_id?: string;
+  row_number: number;
+  status: string;
+  raw?: Record<string, unknown>;
+  parsed?: Record<string, unknown>;
+  error?: string;
+  dedup_kind?: string;
+  dedup_message?: string;
+  matched_group_id?: string;
+  transaction_group_id?: string;
+  skip_reason?: string;
+  created_at?: string;
+}
+
+export interface ImportBatch {
+  id: string;
+  source: string;
+  filename: string;
+  file_sha256?: string;
+  mapping?: Record<string, string>;
+  status: string;
+  total_rows: number;
+  imported_transactions: number;
+  imported_journal_lines: number;
+  skipped_duplicates: number;
+  skipped_suspected: number;
+  skipped_rows: number;
+  error_count: number;
+  summary?: Record<string, unknown>;
+  created_at: string;
+  completed_at?: string;
+  rows?: ImportRow[];
+}
+
+export interface ImportOptions {
+  mapping?: Record<string, string>;
+  defaults?: Record<string, string>;
+  typeDefaults?: Record<string, Record<string, string>>;
+  skipRows?: number[];
+  skipSuspected?: boolean;
+  allowDuplicates?: boolean;
+  limit?: number;
+}
+
 export interface Category {
   id: string;
   name: string;
@@ -368,6 +474,32 @@ export const api = {
   },
   deleteTransaction: (id: string) => request<void>(`/transactions/${id}`, { method: 'DELETE' }),
   restoreTransaction: (id: string) => request<void>(`/transactions/${id}/restore`, { method: 'POST' }),
+
+  previewImport: (file: File, options: ImportOptions = {}) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (options.mapping) form.append('mapping', JSON.stringify(options.mapping));
+    if (options.defaults) form.append('defaults', JSON.stringify(options.defaults));
+    if (options.typeDefaults) form.append('type_defaults', JSON.stringify(options.typeDefaults));
+    return request<ImportPreview>(`/imports/preview${buildQuery({ limit: options.limit })}`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  commitImport: (file: File, options: ImportOptions = {}) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (options.mapping) form.append('mapping', JSON.stringify(options.mapping));
+    if (options.defaults) form.append('defaults', JSON.stringify(options.defaults));
+    if (options.typeDefaults) form.append('type_defaults', JSON.stringify(options.typeDefaults));
+    if (options.skipRows && options.skipRows.length > 0) form.append('skip_rows', JSON.stringify(options.skipRows));
+    if (options.skipSuspected) form.append('skip_suspected', 'true');
+    if (options.allowDuplicates) form.append('allow_duplicates', 'true');
+    return request<ImportBatch>('/imports', { method: 'POST', body: form });
+  },
+  imports: (limit?: number) => list<ImportBatch>(`/imports${buildQuery({ limit })}`),
+  importBatch: (id: string) => request<ImportBatch>(`/imports/${id}`),
+  rollbackImport: (id: string) => request<ImportBatch>(`/imports/${id}/rollback`, { method: 'POST' }),
 
   categories: () => list<Category>('/categories'),
   createCategory: (name: string) =>

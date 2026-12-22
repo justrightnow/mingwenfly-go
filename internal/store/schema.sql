@@ -244,3 +244,43 @@ CREATE TABLE IF NOT EXISTS transaction_links (
     created_at TEXT NOT NULL,
     UNIQUE(owner_id, from_transaction_id, to_transaction_id, link_type)
 );
+
+CREATE TABLE IF NOT EXISTS import_batches (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'csv',
+    filename TEXT NOT NULL DEFAULT '',
+    file_sha256 TEXT NOT NULL DEFAULT '',
+    mapping_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'importing',
+    total_rows INTEGER NOT NULL DEFAULT 0,
+    imported_transactions INTEGER NOT NULL DEFAULT 0,
+    imported_journal_lines INTEGER NOT NULL DEFAULT 0,
+    skipped_duplicates INTEGER NOT NULL DEFAULT 0,
+    skipped_suspected INTEGER NOT NULL DEFAULT 0,
+    skipped_rows INTEGER NOT NULL DEFAULT 0,
+    error_count INTEGER NOT NULL DEFAULT 0,
+    summary_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_import_batches_owner ON import_batches(owner_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS import_rows (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
+    batch_id TEXT NOT NULL,
+    row_number INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    raw_json TEXT NOT NULL DEFAULT '',
+    parsed_json TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    dedup_kind TEXT NOT NULL DEFAULT '',
+    dedup_message TEXT NOT NULL DEFAULT '',
+    matched_group_id TEXT NOT NULL DEFAULT '',
+    transaction_group_id TEXT NOT NULL DEFAULT '',
+    skip_reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_import_rows_batch ON import_rows(batch_id, row_number);
+CREATE INDEX IF NOT EXISTS idx_import_rows_owner ON import_rows(owner_id);
