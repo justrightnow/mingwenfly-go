@@ -159,6 +159,13 @@ export interface MailOAuthProviders {
   providers: Record<MailOAuthProvider, { label: string; configured: boolean }>;
 }
 
+export interface MailOAuthConfigInput {
+  provider: MailOAuthProvider;
+  client_id: string;
+  client_secret: string;
+  redirect_url?: string;
+}
+
 export interface MailOAuthDisconnectResult {
   account_id: string;
   remote_revoked: boolean;
@@ -628,6 +635,8 @@ export const api = {
   startMailOAuth: (provider: MailOAuthProvider) =>
     request<{ provider: string; auth_url: string }>(`/mail/oauth/${provider}/start`, { method: 'POST' }),
   mailOAuthProviders: () => request<MailOAuthProviders>('/mail/oauth/providers'),
+  saveMailOAuthConfig: (input: MailOAuthConfigInput) =>
+    request<MailOAuthProviders>('/mail/oauth/config', { method: 'POST', body: JSON.stringify(input) }),
   disconnectMailOAuth: (id: string) =>
     request<MailOAuthDisconnectResult>(`/mail/accounts/${id}/oauth/disconnect`, { method: 'POST' }),
   mailMessages: (accountId?: string, limit?: number) =>

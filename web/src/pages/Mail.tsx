@@ -180,6 +180,11 @@ export function MailPage() {
   const [importingId, setImportingId] = useState('');
   const [oauthStarting, setOauthStarting] = useState<MailOAuthProvider | ''>('');
   const [oauthProviders, setOauthProviders] = useState<MailOAuthProviders | null>(null);
+  const [oauthConfigProvider, setOauthConfigProvider] = useState<MailOAuthProvider | null>(null);
+  const [oauthConfigClientId, setOauthConfigClientId] = useState('');
+  const [oauthConfigClientSecret, setOauthConfigClientSecret] = useState('');
+  const [oauthConfigRedirect, setOauthConfigRedirect] = useState('');
+  const [savingOAuthConfig, setSavingOAuthConfig] = useState(false);
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<MailAccount | null>(null);
@@ -324,6 +329,16 @@ export function MailPage() {
   }
 
   async function startOAuth(provider: MailOAuthProvider) {
+    const configured = provider === 'gmail'
+      ? oauthProviders?.providers?.gmail?.configured
+      : oauthProviders?.providers?.outlook?.configured;
+    if (!configured) {
+      setOauthConfigProvider(provider);
+      setOauthConfigClientId('');
+      setOauthConfigClientSecret('');
+      setOauthConfigRedirect(oauthProviders?.redirect_url || `${window.location.origin}/api/v1/mail/oauth/callback`);
+      return;
+    }
     setOauthStarting(provider);
     setError('');
     setNotice('');
@@ -333,6 +348,31 @@ export function MailPage() {
     } catch (err) {
       setError(errorMessage(err));
       setOauthStarting('');
+    }
+  }
+
+  async function saveOAuthConfigAndContinue() {
+    if (!oauthConfigProvider) return;
+    if (!oauthConfigClientId.trim() || !oauthConfigClientSecret.trim()) {
+      setError('请填写 Client ID 和 Client Secret');
+      return;
+    }
+    setSavingOAuthConfig(true);
+    setError('');
+    setNotice('');
+    try {
+      const providers = await api.saveMailOAuthConfig({
+        provider: oauthConfigProvider,
+        client_id: oauthConfigClientId.trim(),
+        client_secret: oauthConfigClientSecret.trim(),
+        redirect_url: oauthConfigRedirect.trim(),
+      });
+      setOauthProviders(providers);
+      const res = await api.startMailOAuth(oauthConfigProvider);
+      window.location.assign(res.auth_url);
+    } catch (err) {
+      setError(errorMessage(err));
+      setSavingOAuthConfig(false);
     }
   }
 
@@ -476,7 +516,7 @@ export function MailPage() {
           <div>
             <h2 style={{ fontSize: 18 }}>邮箱账号</h2>
             <p className="small" style={{ color: 'var(--muted)' }}>
-              密码和 OAuth 令牌均使用服务端密钥加密保存；点击上方按钮会跳转到 Google / Microsoft 登录并授权对应邮箱（需服务端配置 OAuth Client ID/Secret），其他邮箱建议使用应用专用密码。后台按 MAIL_SYNC_INTERVAL 自动同步。
+              密码和 OAuth 令牌均使用服务端密钥加密保存；点击上方按钮会跳转到 Google / Microsoft 登录并授权对应邮箱；未配置凭据时会先弹出配置窗口，保存后立即跳转授权。其他邮箱建议使用应用专用密码。后台按 MAIL_SYNC_INTERVAL 自动同步。
             </p>
             {oauthProviders && (!gmailConfigured || !outlookConfigured) ? (
               <p className="small" style={{ color: 'var(--muted)', marginTop: 4 }}>
@@ -1042,6 +1082,65 @@ export function MailPage() {
         <p>
           将删除邮箱「{deleteTarget?.name || deleteTarget?.email}」的配置、已同步邮件和附件记录。已导入到账本的交易不会被删除。
         </p>
+      </Modal>
+      <Modal
+        open={Boolean(oauthConfigProvider)}
+        onClose={() => setOauthConfigProvider(null)}
+        eyebrow="OAUTH CONFIG"
+        title={oauthConfigProvider === 'gmail' ? '配置 Google OAuth 并授权 Gmail' : '配置 Microsoft OAuth 并授权 Outlook'}
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOauthConfigProvider(null)}>
+              取消
+            </Button>
+            <Button loading={savingOAuthConfig} onClick={() => void saveOAuthConfigAndContinue()}>
+              保存并跳转授权
+            </Button>
+          </>
+        }
+      >
+        <div className="form-grid form-grid--single">
+          <Notice tone="info">
+            {oauthConfigProvider === 'gmail'
+              ? '在 Google Cloud Console 创建 OAuth Web 客户端，并将下方回调地址加入 Authorized redirect URIs；保存后将立即跳转 Google 登录授权。'
+              : '在 Microsoft Entra 应用注册中创建 Web 客户端，并将下方回调地址加入重定向 URI；保存后将立即跳转 Microsoft 登录授权。'}
+          </Notice>
+          <Field label="Client ID *">
+            <Input
+              value={oauthConfigClientId}
+              onChange={(e) => setOauthConfigClientId(e.target.value)}
+              placeholder="xxxxxxxx.apps.googleusercontent.com"
+            />
+          </Field>
+          <Field label="Client Secret *">
+            <Input
+              type="password"
+              value={oauthConfigClientSecret}
+              onChange={(e) => setOauthConfigClientSecret(e.target.value)}
+              placeholder="OAuth Client Secret"
+            />
+          </Field>
+          <Field label="回调地址（需在 Provider 中登记）">
+            <Input
+              value={oauthConfigRedirect}
+              onChange={(e) => setOauthConfigRedirect(e.target.value)}
+              placeholder={`${window.location.origin}/api/v1/mail/oauth/callback`}
+            />
+          </Field>
+          <p className="small" style={{ color: 'var(--muted)' }}>
+            {oauthConfigProvider === 'gmail' ? (
+              <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">
+                打开 Google Cloud Console 凭据页面
+              </a>
+            ) : (
+              <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">
+                打开 Microsoft Entra 应用注册
+              </a>
+            )}
+            {' '}· 凭据会加密保存在服务端，之后点击授权按钮将直接跳转登录。
+          </p>
+        </div>
       </Modal>
     </div>
   );

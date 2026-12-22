@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -85,6 +86,7 @@ func DefaultConfig(googleClientID, googleClientSecret, microsoftClientID, micros
 
 // Client performs OAuth token exchanges and refreshes.
 type Client struct {
+	mu         sync.RWMutex
 	cfg        Config
 	httpClient *http.Client
 }
@@ -104,6 +106,8 @@ func (c *Client) RedirectURL() string {
 	if c == nil {
 		return ""
 	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return strings.TrimSpace(c.cfg.RedirectURL)
 }
 
@@ -117,6 +121,8 @@ func (c *Client) Provider(name string) (ProviderConfig, bool) {
 	if c == nil {
 		return ProviderConfig{}, false
 	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	switch NormalizeProvider(name) {
 	case ProviderGmail:
 		return c.cfg.Gmail, true
@@ -124,6 +130,32 @@ func (c *Client) Provider(name string) (ProviderConfig, bool) {
 		return c.cfg.Outlook, true
 	default:
 		return ProviderConfig{}, false
+	}
+}
+
+// UpdateProviderCredentials updates a provider's client credentials and the
+// shared callback URL without rebuilding the client. Empty redirectURL keeps
+// the current callback setting.
+func (c *Client) UpdateProviderCredentials(name, clientID, clientSecret, redirectURL string) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if strings.TrimSpace(redirectURL) != "" {
+		c.cfg.RedirectURL = strings.TrimSpace(redirectURL)
+	}
+	switch NormalizeProvider(name) {
+	case ProviderGmail:
+		c.cfg.Gmail.ClientID = strings.TrimSpace(clientID)
+		c.cfg.Gmail.ClientSecret = strings.TrimSpace(clientSecret)
+		return true
+	case ProviderOutlook:
+		c.cfg.Outlook.ClientID = strings.TrimSpace(clientID)
+		c.cfg.Outlook.ClientSecret = strings.TrimSpace(clientSecret)
+		return true
+	default:
+		return false
 	}
 }
 

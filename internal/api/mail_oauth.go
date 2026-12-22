@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -49,7 +50,89 @@ func mailOAuthConfigHint(provider string) string {
 	}
 }
 
+type mailOAuthConfigRequest struct {
+	Provider     string `json:"provider"`
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
+	RedirectURL  string `json:"redirect_url"`
+}
+
+// applyStoredMailOAuthConfig overlays credentials saved through the API on top
+// of the startup environment configuration.
+func (s *Server) applyStoredMailOAuthConfig(ctx context.Context) {
+	if s.mailOAuth == nil || s.store == nil {
+		return
+	}
+	configs, err := s.store.ListMailOAuthConfigs(ctx)
+	if err != nil || len(configs) == 0 {
+		return
+	}
+	cipher, err := s.mailCipher()
+	if err != nil {
+		return
+	}
+	for _, cfg := range configs {
+		secret, err := cipher.Decrypt(cfg.ClientSecretCipher)
+		if err != nil {
+			continue
+		}
+		s.mailOAuth.UpdateProviderCredentials(cfg.Provider, cfg.ClientID, secret, cfg.RedirectURL)
+	}
+}
+
+func (s *Server) mailOAuthProvidersPayload(r *http.Request) map[string]any {
+	gmailConfigured := s.mailOAuth != nil && s.mailOAuth.Configured(mailoauth.ProviderGmail)
+	outlookConfigured := s.mailOAuth != nil && s.mailOAuth.Configured(mailoauth.ProviderOutlook)
+	return map[string]any{
+		"redirect_url": s.mailOAuthRedirectURI(r),
+		"providers": map[string]any{
+			mailoauth.ProviderGmail:   map[string]any{"label": "Gmail", "configured": gmailConfigured},
+			mailoauth.ProviderOutlook: map[string]any{"label": "Outlook", "configured": outlookConfigured},
+		},
+	}
+}
+
+func (s *Server) saveMailOAuthConfig(w http.ResponseWriter, r *http.Request) {
+	var in mailOAuthConfigRequest
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, errors.New("无效的 OAuth 配置"))
+		return
+	}
+	provider := mailoauth.NormalizeProvider(in.Provider)
+	if !isMailOAuthProvider(provider) {
+		writeErr(w, http.StatusBadRequest, errors.New("不支持的 OAuth 邮箱服务，仅支持 gmail 和 outlook"))
+		return
+	}
+	clientID := strings.TrimSpace(in.ClientID)
+	clientSecret := strings.TrimSpace(in.ClientSecret)
+	if clientID == "" || clientSecret == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("Client ID 和 Client Secret 均为必填"))
+		return
+	}
+	cipher, err := s.mailCipher()
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	secretCipher, err := cipher.Encrypt(clientSecret)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	redirectURL := strings.TrimSpace(in.RedirectURL)
+	if err := s.store.SaveMailOAuthConfig(r.Context(), provider, clientID, secretCipher, redirectURL); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if s.mailOAuth != nil {
+		s.mailOAuth.UpdateProviderCredentials(provider, clientID, clientSecret, redirectURL)
+	}
+	s.audit(r, "mail.oauth_config_saved", "mail_oauth_config", provider, provider)
+	writeJSON(w, http.StatusOK, s.mailOAuthProvidersPayload(r))
+}
+
 func (s *Server) startMailOAuth(w http.ResponseWriter, r *http.Request) {
+	s.applyStoredMailOAuthConfig(r.Context())
 	provider := mailoauth.NormalizeProvider(chi.URLParam(r, "provider"))
 	if !isMailOAuthProvider(provider) {
 		writeErr(w, http.StatusBadRequest, errors.New("不支持的 OAuth 邮箱服务，仅支持 gmail 和 outlook"))
@@ -150,6 +233,7 @@ func (s *Server) redirectMailOAuthSuccess(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) mailOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	s.applyStoredMailOAuthConfig(r.Context())
 	query := r.URL.Query()
 	state := strings.TrimSpace(query.Get("state"))
 	if state == "" {
@@ -303,15 +387,8 @@ func (s *Server) mailOAuthCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) mailOAuthProviders(w http.ResponseWriter, r *http.Request) {
-	gmailConfigured := s.mailOAuth != nil && s.mailOAuth.Configured(mailoauth.ProviderGmail)
-	outlookConfigured := s.mailOAuth != nil && s.mailOAuth.Configured(mailoauth.ProviderOutlook)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"redirect_url": s.mailOAuthRedirectURI(r),
-		"providers": map[string]any{
-			mailoauth.ProviderGmail:   map[string]any{"label": "Gmail", "configured": gmailConfigured},
-			mailoauth.ProviderOutlook: map[string]any{"label": "Outlook", "configured": outlookConfigured},
-		},
-	})
+	s.applyStoredMailOAuthConfig(r.Context())
+	writeJSON(w, http.StatusOK, s.mailOAuthProvidersPayload(r))
 }
 
 type mailOAuthDisconnectResult struct {
@@ -371,6 +448,7 @@ func (s *Server) disconnectMailOAuth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) mailOAuthAccessToken(ctx context.Context, account *domain.MailAccount) (string, error) {
+	s.applyStoredMailOAuthConfig(ctx)
 	if s.mailOAuth == nil || !isMailOAuthProvider(account.Provider) {
 		return "", errors.New("OAuth 邮箱客户端未初始化")
 	}

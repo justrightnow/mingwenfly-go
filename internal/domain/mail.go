@@ -87,3 +87,13 @@ type MailAttachment struct {
 	Error         string    `json:"error,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 }
+
+// MailOAuthConfig stores provider OAuth client credentials configured through
+// the API. ClientSecretCipher is never serialized.
+type MailOAuthConfig struct {
+	Provider           string    `json:"provider"`
+	ClientID           string    `json:"client_id"`
+	ClientSecretCipher string    `json:"-"`
+	RedirectURL        string    `json:"redirect_url,omitempty"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}

@@ -553,3 +553,64 @@ func TestMailOAuthDisconnectRevokesAndReauthorizes(t *testing.T) {
 		t.Fatalf("reauthorization created duplicate account: %d", len(after))
 	}
 }
+
+func TestMailOAuthSaveConfigAndStart(t *testing.T) {
+	s, st := newTestServer(t)
+	s.WithMailKey([]byte("test-mail-key"))
+
+	providersW := request(t, s.Router(), http.MethodGet, "/api/v1/mail/oauth/providers", "")
+	if providersW.Code != http.StatusOK || !strings.Contains(providersW.Body.String(), `"configured":false`) {
+		t.Fatalf("initial providers: %d %s", providersW.Code, providersW.Body.String())
+	}
+
+	redirect := "https://app.example.com/api/v1/mail/oauth/callback"
+	body, _ := json.Marshal(map[string]any{
+		"provider": "gmail", "client_id": "saved-client", "client_secret": "saved-secret", "redirect_url": redirect,
+	})
+	saveW := request(t, s.Router(), http.MethodPost, "/api/v1/mail/oauth/config", string(body))
+	if saveW.Code != http.StatusOK {
+		t.Fatalf("save config: %d %s", saveW.Code, saveW.Body.String())
+	}
+	if !strings.Contains(saveW.Body.String(), `"configured":true`) || !strings.Contains(saveW.Body.String(), redirect) {
+		t.Fatalf("unexpected save response: %s", saveW.Body.String())
+	}
+
+	configs, err := st.ListMailOAuthConfigs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(configs) != 1 || configs[0].Provider != "gmail" || configs[0].ClientID != "saved-client" ||
+		configs[0].ClientSecretCipher == "saved-secret" || strings.Contains(configs[0].ClientSecretCipher, "saved-secret") {
+		t.Fatalf("stored oauth config = %+v", configs)
+	}
+	cipher, _ := mailbox.NewCipher([]byte("test-mail-key"))
+	if secret, err := cipher.Decrypt(configs[0].ClientSecretCipher); err != nil || secret != "saved-secret" {
+		t.Fatalf("decrypt stored secret = %q, %v", secret, err)
+	}
+
+	// A fresh server instance loads the saved config from the database.
+	restarted := New(st).WithMailKey([]byte("test-mail-key"))
+	startW := request(t, restarted.Router(), http.MethodPost, "/api/v1/mail/oauth/gmail/start", "")
+	if startW.Code != http.StatusOK {
+		t.Fatalf("start after restart: %d %s", startW.Code, startW.Body.String())
+	}
+	var start struct {
+		AuthURL string `json:"auth_url"`
+	}
+	if err := json.Unmarshal(startW.Body.Bytes(), &start); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(start.AuthURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Query().Get("client_id") != "saved-client" || u.Query().Get("redirect_uri") != redirect ||
+		u.Query().Get("code_challenge") == "" || u.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("unexpected auth url: %s", start.AuthURL)
+	}
+
+	badW := request(t, s.Router(), http.MethodPost, "/api/v1/mail/oauth/config", `{"provider":"gmail","client_id":"","client_secret":""}`)
+	if badW.Code != http.StatusBadRequest {
+		t.Fatalf("missing credentials status = %d, body = %s", badW.Code, badW.Body.String())
+	}
+}

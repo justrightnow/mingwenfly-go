@@ -29,6 +29,7 @@ Base path: `/api/v1`
 - `POST /mail/accounts/{id}/sync` — sync one mailbox now (`?full=1` re-fetches history); `GET /mail/messages`, `GET /mail/messages/{id}` — synchronized bill emails and CSV/TSV attachments
 - `POST /mail/attachments/{id}/preview`, `POST /mail/attachments/{id}/import` — preview and import a mailbox attachment through the import workbench
 - `POST /mail/oauth/{provider}/start` — create a one-time OAuth state with PKCE S256 and return the Gmail (`gmail`) or Outlook (`outlook`) authorization URL; requires `GOOGLE_OAUTH_CLIENT_ID`/`GOOGLE_OAUTH_CLIENT_SECRET` or `MICROSOFT_OAUTH_CLIENT_ID`/`MICROSOFT_OAUTH_CLIENT_SECRET`
+- `POST /mail/oauth/config` — save and encrypt Gmail/Outlook OAuth client credentials (`provider`, `client_id`, `client_secret`, optional `redirect_url`) so the UI can configure and redirect to provider login without editing `.env`
 - `GET /mail/oauth/providers` — report which OAuth providers are configured and the callback URL to register
 - `GET /mail/oauth/callback` — public OAuth callback; consumes the one-time state, verifies PKCE, exchanges the code, resolves the mailbox email, encrypts tokens, creates/updates the account, and redirects to the SPA `/mail` page
 - `POST /mail/accounts/{id}/oauth/disconnect` — revoke the remote refresh token when the provider supports revocation, clear local OAuth tokens, and disable the account until reauthorized

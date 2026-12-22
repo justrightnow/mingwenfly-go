@@ -364,3 +364,11 @@ CREATE TABLE IF NOT EXISTS mail_attachments (
 );
 CREATE INDEX IF NOT EXISTS idx_mail_attachments_message ON mail_attachments(mail_message_id);
 CREATE INDEX IF NOT EXISTS idx_mail_attachments_owner ON mail_attachments(owner_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS mail_oauth_configs (
+    provider TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    client_secret_cipher TEXT NOT NULL,
+    redirect_url TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);

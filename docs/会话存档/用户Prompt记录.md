@@ -573,3 +573,20 @@ Contributors 也去掉 claude
 ```text
 改为按钮触发登录google oauth, Gmail授权。
 ```
+
+
+### 34. OAuth 配置内嵌并一键跳转授权
+
+- 日期时间：2026-12-22 23:54 +0800
+- 所属会话存档：[代码库历史与架构分析](2026-12-21-代码库历史与架构分析.md)
+- 任务类型：功能开发 / 配置与运维
+- 涉及模块：邮箱同步、OAuth、服务端配置存储、Web 前端、文档
+- 是否涉及代码修改：是
+- 状态：已完成
+- 关键词/标签：Gmail OAuth、Google 登录、Client ID、Client Secret、配置弹窗、mail_oauth_configs、一键跳转
+- 关联 PR/Issue：无
+- 备注：新增加密存储的 `mail_oauth_configs` 与 `POST /api/v1/mail/oauth/config`；点击 Gmail 按钮在未配置时弹出 Client ID/Secret/回调地址窗口，保存后立即调用 start 并跳转 Google 登录授权；已配置时直接跳转；保留环境变量配置并支持启动后从数据库加载；补充测试、构建与文档；实际授权仍需用户自己的 Google OAuth 客户端凭据
+
+```text
+Gmail OAuth 未配置：请设置 GOOGLE_OAUTH_CLIENT_ID 和 GOOGLE_OAUTH_CLIENT_SECRET 流程上实现 跳转授权一气呵成
+```
