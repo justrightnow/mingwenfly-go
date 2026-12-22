@@ -590,3 +590,20 @@ Contributors 也去掉 claude
 ```text
 Gmail OAuth 未配置：请设置 GOOGLE_OAUTH_CLIENT_ID 和 GOOGLE_OAUTH_CLIENT_SECRET 流程上实现 跳转授权一气呵成
 ```
+
+
+### 35. 能否从浏览器登录态自动获取 OAuth 凭据
+
+- 日期时间：2026-12-23 00:02 +0800
+- 所属会话存档：[代码库历史与架构分析](2026-12-21-代码库历史与架构分析.md)
+- 任务类型：接口与 API 调研 / 规则与约定咨询
+- 涉及模块：邮箱同步、OAuth
+- 是否涉及代码修改：否
+- 状态：已完成
+- 关键词/标签：Gmail OAuth、浏览器登录态、Cookie、Client ID、Client Secret、应用专用密码
+- 关联 PR/Issue：无
+- 备注：结论为不能从浏览器登录态获取 OAuth Client ID/Secret；解释 OAuth 应用注册凭据与账号会话的区别，并给出应用专用密码与 Cloud Console 创建 OAuth 客户端两种可行路径
+
+```text
+可以从浏览器的登录态中自动获取吗
+```
