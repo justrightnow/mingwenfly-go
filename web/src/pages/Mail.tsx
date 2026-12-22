@@ -448,20 +448,20 @@ export function MailPage() {
             <Button
               variant="secondary"
               loading={oauthStarting === 'gmail'}
-              disabled={!gmailConfigured || (oauthStarting !== '' && oauthStarting !== 'gmail')}
-              title={gmailConfigured ? undefined : '服务端未配置 GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET'}
+              disabled={oauthStarting !== '' && oauthStarting !== 'gmail'}
+              title={gmailConfigured ? '使用 Google 账号登录并授权 Gmail' : '点击后将提示配置 GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET'}
               onClick={() => void startOAuth('gmail')}
             >
-              Gmail 授权
+              Google 登录授权 Gmail
             </Button>
             <Button
               variant="secondary"
               loading={oauthStarting === 'outlook'}
-              disabled={!outlookConfigured || (oauthStarting !== '' && oauthStarting !== 'outlook')}
-              title={outlookConfigured ? undefined : '服务端未配置 MICROSOFT_OAUTH_CLIENT_ID / MICROSOFT_OAUTH_CLIENT_SECRET'}
+              disabled={oauthStarting !== '' && oauthStarting !== 'outlook'}
+              title={outlookConfigured ? '使用 Microsoft 账号登录并授权 Outlook' : '点击后将提示配置 MICROSOFT_OAUTH_CLIENT_ID / MICROSOFT_OAUTH_CLIENT_SECRET'}
               onClick={() => void startOAuth('outlook')}
             >
-              Outlook 授权
+              Microsoft 登录授权 Outlook
             </Button>
             <Button onClick={openCreateAccount}>添加邮箱</Button>
           </>
@@ -476,7 +476,7 @@ export function MailPage() {
           <div>
             <h2 style={{ fontSize: 18 }}>邮箱账号</h2>
             <p className="small" style={{ color: 'var(--muted)' }}>
-              密码和 OAuth 令牌均使用服务端密钥加密保存；Gmail / Outlook 可通过上方授权按钮连接（需服务端配置 OAuth Client ID/Secret），其他邮箱建议使用应用专用密码。后台按 MAIL_SYNC_INTERVAL 自动同步。
+              密码和 OAuth 令牌均使用服务端密钥加密保存；点击上方按钮会跳转到 Google / Microsoft 登录并授权对应邮箱（需服务端配置 OAuth Client ID/Secret），其他邮箱建议使用应用专用密码。后台按 MAIL_SYNC_INTERVAL 自动同步。
             </p>
             {oauthProviders && (!gmailConfigured || !outlookConfigured) ? (
               <p className="small" style={{ color: 'var(--muted)', marginTop: 4 }}>

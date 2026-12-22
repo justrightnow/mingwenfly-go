@@ -556,3 +556,20 @@ Contributors 也去掉 claude
 ```text
 邮箱页面多个接口报404，gmail授权是灰色的点不了
 ```
+
+
+### 33. Gmail OAuth 按钮改为点击触发登录
+
+- 日期时间：2026-12-22 23:50 +0800
+- 所属会话存档：[代码库历史与架构分析](2026-12-21-代码库历史与架构分析.md)
+- 任务类型：功能开发 / 配置与运维
+- 涉及模块：邮箱同步、OAuth、Web 前端、文档
+- 是否涉及代码修改：是
+- 状态：已完成
+- 关键词/标签：Gmail、Google OAuth、Outlook、授权按钮、登录跳转、前端构建
+- 关联 PR/Issue：无
+- 备注：移除 Gmail/Outlook 授权按钮的未配置禁用逻辑，按钮改为始终可点击并调用 OAuth start 接口跳转 Google/Microsoft 登录授权；未配置时展示明确提示；重新构建前端并通过本地页面验证；实际登录仍需配置 OAuth Client ID/Secret 与回调地址
+
+```text
+改为按钮触发登录google oauth, Gmail授权。
+```
