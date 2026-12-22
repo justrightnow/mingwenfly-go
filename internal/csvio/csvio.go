@@ -79,7 +79,7 @@ var columnAliases = map[string]string{
 	"external_id":            "external_id",
 	"externalid":             "external_id",
 	"cleared":                "cleared",
-	"reconciled":             "cleared",
+	"reconciled":             "reconciled",
 	"tags":                   "tags",
 	"tag":                    "tags",
 	"tag_names":              "tags",

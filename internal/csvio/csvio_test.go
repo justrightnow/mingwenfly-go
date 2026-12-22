@@ -52,6 +52,25 @@ func TestParseFlexibleFireflyHeaders(t *testing.T) {
 	}
 }
 
+func TestParseClearedAndReconciledIndependently(t *testing.T) {
+	input := "date,type,source_id,target_id,amount,currency,cleared,reconciled\n" +
+		"2026-01-01,withdrawal,bank,expense,10,CNY,true,true\n" +
+		"2026-01-02,withdrawal,bank,expense,20,CNY,false,true\n"
+	records, err := Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("records = %d, want 2", len(records))
+	}
+	if !records[0].Cleared || !records[0].Reconciled {
+		t.Fatalf("first record flags: cleared=%v reconciled=%v", records[0].Cleared, records[0].Reconciled)
+	}
+	if records[1].Cleared || !records[1].Reconciled {
+		t.Fatalf("second record flags: cleared=%v reconciled=%v", records[1].Cleared, records[1].Reconciled)
+	}
+}
+
 func TestParseMissingRequiredColumn(t *testing.T) {
 	_, err := Parse(strings.NewReader("date,amount\n2026-01-01,10\n"))
 	if err == nil {
