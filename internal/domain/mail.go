@@ -45,12 +45,13 @@ type MailAccount struct {
 // MailOAuthState is a one-time CSRF/state record for an OAuth authorization
 // flow. It is deleted when consumed or when it expires.
 type MailOAuthState struct {
-	State       string    `json:"state"`
-	OwnerID     string    `json:"owner_id"`
-	Provider    string    `json:"provider"`
-	RedirectURI string    `json:"redirect_uri"`
-	ExpiresAt   time.Time `json:"expires_at"`
-	CreatedAt   time.Time `json:"created_at"`
+	State              string    `json:"state"`
+	OwnerID            string    `json:"owner_id"`
+	Provider           string    `json:"provider"`
+	RedirectURI        string    `json:"redirect_uri"`
+	CodeVerifierCipher string    `json:"-"`
+	ExpiresAt          time.Time `json:"expires_at"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 // MailMessage records one synchronized email that contained bill attachments.

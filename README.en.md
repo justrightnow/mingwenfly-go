@@ -101,6 +101,17 @@ curl http://localhost:8080/api/v1/accounts
 | `ONCHAIN_RPC_URL` | public Ethereum RPC | Optional JSON-RPC endpoint for wallet tracking |
 | `ONCHAIN_ADDRESS` | `0xC2fFc1Ad6Ce607175D3Ace3bCB88806892faBFbD` | Default address for the on-chain wallet page |
 | `ONCHAIN_CACHE_FILE` | `data/onchain-index-<address>.json` | Local transfer index file (set explicitly for a single fixed path) |
+| `MAIL_SECRET_KEY` | empty | Encryption key for mailbox passwords and OAuth tokens; uses the key file when empty |
+| `MAIL_KEY_FILE` | `data/mail.key` | Local mailbox encryption key file (generated with mode 0600) |
+| `MAIL_SYNC_INTERVAL` | `15m` | Background mailbox sync interval; `0` disables automatic sync |
+| `GOOGLE_OAUTH_CLIENT_ID` | empty | Gmail OAuth client ID |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | empty | Gmail OAuth client secret |
+| `MICROSOFT_OAUTH_CLIENT_ID` | empty | Outlook/Microsoft OAuth client ID |
+| `MICROSOFT_OAUTH_CLIENT_SECRET` | empty | Outlook/Microsoft OAuth client secret |
+| `MAIL_OAUTH_REDIRECT_URL` | derived from request host | OAuth callback URL (register with the provider) |
+| `MAIL_OAUTH_FRONTEND_URL` | empty | SPA base URL after OAuth callback; relative `/mail` when empty |
+
+Gmail/Outlook mailbox sync requires an OAuth app in Google Cloud / Microsoft Entra; register the callback URL (default `http://<host>/api/v1/mail/oauth/callback`, overridable with `MAIL_OAUTH_REDIRECT_URL`) as an allowed redirect URI. See [`docs/api.md`](docs/api.md) for the endpoints.
 
 Deprecated configuration, legacy API fields and their v1.0 removal plan are
 documented in [`docs/deprecations.md`](docs/deprecations.md).

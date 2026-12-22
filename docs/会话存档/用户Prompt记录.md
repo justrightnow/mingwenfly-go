@@ -504,3 +504,19 @@ Contributors 也去掉 claude
 ```text
 支持 Gmail/Outlook OAuth
 ```
+
+### 30. 继续完善 Gmail/Outlook OAuth
+
+- 日期时间：2026-12-22 22:10 +0800
+- 所属会话存档：[代码库历史与架构分析](2026-12-21-代码库历史与架构分析.md)
+- 任务类型：功能开发 / 文档撰写
+- 涉及模块：邮箱同步、OAuth、PKCE、令牌撤销、API、Web 前端、README、文档
+- 是否涉及代码修改：是
+- 状态：已完成
+- 关键词/标签：PKCE、S256、OAuth、Gmail、Outlook、provider 配置状态、断开授权、token revocation、README
+- 关联 PR/Issue：无
+- 备注：为 OAuth 授权增加 PKCE S256（verifier 加密存储于一次性 state）、Provider 配置状态接口与前端禁用/提示、断开授权与 Gmail 远端撤销、重新授权恢复账号；补充 API/README 文档与 OAuth 测试；`go test ./...`、`go vet ./...`、前端构建均通过
+
+```text
+继续
+```

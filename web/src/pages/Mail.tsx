@@ -8,6 +8,7 @@ import {
   type MailAttachment,
   type MailMessage,
   type MailOAuthProvider,
+  type MailOAuthProviders,
   type TransactionType,
 } from '../api';
 import { errorMessage, formatDateTime, transactionTypeLabels } from '../format';
@@ -84,6 +85,10 @@ function oauthProviderName(provider: string | null | undefined): string {
 
 function isOAuthAccount(account: MailAccount | null): boolean {
   return Boolean(account && (account.provider === 'gmail' || account.provider === 'outlook' || account.has_oauth));
+}
+
+function isOAuthConnected(account: MailAccount | null): boolean {
+  return Boolean(account && account.has_oauth);
 }
 
 function attachmentStatusLabel(status: string): string {
@@ -174,6 +179,7 @@ export function MailPage() {
   const [syncing, setSyncing] = useState('');
   const [importingId, setImportingId] = useState('');
   const [oauthStarting, setOauthStarting] = useState<MailOAuthProvider | ''>('');
+  const [oauthProviders, setOauthProviders] = useState<MailOAuthProviders | null>(null);
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<MailAccount | null>(null);
@@ -181,6 +187,8 @@ export function MailPage() {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<MailAccount | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [disconnectTarget, setDisconnectTarget] = useState<MailAccount | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -191,14 +199,16 @@ export function MailPage() {
     setLoading(true);
     setError('');
     try {
-      const [mailAccounts, mailMessages, accs] = await Promise.all([
+      const [mailAccounts, mailMessages, accs, providers] = await Promise.all([
         api.mailAccounts(),
         api.mailMessages(filterAccount || undefined),
         api.accounts(),
+        api.mailOAuthProviders(),
       ]);
       setAccounts(mailAccounts);
       setMessages(mailMessages);
       setLedgerAccounts(accs);
+      setOauthProviders(providers);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -350,6 +360,24 @@ export function MailPage() {
     }
   }
 
+  async function confirmDisconnectOAuth() {
+    if (!disconnectTarget) return;
+    setDisconnecting(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.disconnectMailOAuth(disconnectTarget.id);
+      const base = `已断开「${disconnectTarget.name || disconnectTarget.email}」的 OAuth 授权`;
+      setNotice(res.warning ? `${base}（远端撤销提示：${res.warning}）` : `${base}，可随时重新授权`);
+      setDisconnectTarget(null);
+      await load();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setDisconnecting(false);
+    }
+  }
+
   async function confirmDeleteAccount() {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -405,6 +433,8 @@ export function MailPage() {
   }
 
   const syncingAny = syncing !== '';
+  const gmailConfigured = oauthProviders?.providers?.gmail?.configured ?? false;
+  const outlookConfigured = oauthProviders?.providers?.outlook?.configured ?? false;
 
   return (
     <div className="page">
@@ -418,7 +448,8 @@ export function MailPage() {
             <Button
               variant="secondary"
               loading={oauthStarting === 'gmail'}
-              disabled={oauthStarting !== '' && oauthStarting !== 'gmail'}
+              disabled={!gmailConfigured || (oauthStarting !== '' && oauthStarting !== 'gmail')}
+              title={gmailConfigured ? undefined : '服务端未配置 GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET'}
               onClick={() => void startOAuth('gmail')}
             >
               Gmail 授权
@@ -426,7 +457,8 @@ export function MailPage() {
             <Button
               variant="secondary"
               loading={oauthStarting === 'outlook'}
-              disabled={oauthStarting !== '' && oauthStarting !== 'outlook'}
+              disabled={!outlookConfigured || (oauthStarting !== '' && oauthStarting !== 'outlook')}
+              title={outlookConfigured ? undefined : '服务端未配置 MICROSOFT_OAUTH_CLIENT_ID / MICROSOFT_OAUTH_CLIENT_SECRET'}
               onClick={() => void startOAuth('outlook')}
             >
               Outlook 授权
@@ -446,6 +478,16 @@ export function MailPage() {
             <p className="small" style={{ color: 'var(--muted)' }}>
               密码和 OAuth 令牌均使用服务端密钥加密保存；Gmail / Outlook 可通过上方授权按钮连接（需服务端配置 OAuth Client ID/Secret），其他邮箱建议使用应用专用密码。后台按 MAIL_SYNC_INTERVAL 自动同步。
             </p>
+            {oauthProviders && (!gmailConfigured || !outlookConfigured) ? (
+              <p className="small" style={{ color: 'var(--muted)', marginTop: 4 }}>
+                OAuth 配置：Gmail {gmailConfigured ? '已配置' : '未配置'} · Outlook {outlookConfigured ? '已配置' : '未配置'}
+                {oauthProviders.redirect_url ? (
+                  <>
+                    {' '}· 回调地址 <span className="mono">{oauthProviders.redirect_url}</span>
+                  </>
+                ) : null}
+              </p>
+            ) : null}
           </div>
         </div>
         {loading && accounts.length === 0 ? (
@@ -490,8 +532,11 @@ export function MailPage() {
                       <span className={account.enabled ? 'badge badge--tx-deposit' : 'badge'}>
                         {account.enabled ? '已启用' : '已停用'}
                       </span>
-                      {isOAuthAccount(account) ? (
+                      {isOAuthAccount(account) && isOAuthConnected(account) ? (
                         <span className="badge badge--tx-transfer">{mailProviderLabel(account.provider)} OAuth</span>
+                      ) : null}
+                      {isOAuthAccount(account) && !isOAuthConnected(account) ? (
+                        <span className="badge badge--tx-withdrawal">OAuth 未授权</span>
                       ) : null}
                       {account.auto_import ? <span className="badge badge--tx-opening_balance">自动导入</span> : null}
                       {account.last_error ? (
@@ -519,6 +564,11 @@ export function MailPage() {
                       >
                         {syncing === `${account.id}:full` ? '全量中…' : '全量'}
                       </button>
+                      {isOAuthConnected(account) ? (
+                        <button className="mini-btn" onClick={() => setDisconnectTarget(account)}>
+                          断开授权
+                        </button>
+                      ) : null}
                       <button className="mini-btn" onClick={() => openEditAccount(account)}>
                         编辑
                       </button>
@@ -649,9 +699,14 @@ export function MailPage() {
         }
       >
         <div style={{ display: 'grid', gap: 14 }}>
-          {isOAuthAccount(editingAccount) ? (
+          {isOAuthAccount(editingAccount) && isOAuthConnected(editingAccount) ? (
             <Notice tone="success">
               此邮箱通过 {mailProviderLabel(editingAccount?.provider)} OAuth 授权，无需填写密码。授权令牌已加密保存；如需更换账号或重新授权，请关闭后点击页面上方的授权按钮。
+            </Notice>
+          ) : null}
+          {isOAuthAccount(editingAccount) && !isOAuthConnected(editingAccount) ? (
+            <Notice tone="error">
+              {mailProviderLabel(editingAccount?.provider)} OAuth 授权已断开。请关闭后点击页面上方对应授权按钮重新连接。
             </Notice>
           ) : null}
           <div className="form-grid">
@@ -943,6 +998,28 @@ export function MailPage() {
             </div>
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(disconnectTarget)}
+        onClose={() => setDisconnectTarget(null)}
+        eyebrow="DISCONNECT OAUTH"
+        title="断开此邮箱的 OAuth 授权？"
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDisconnectTarget(null)}>
+              取消
+            </Button>
+            <Button variant="danger" loading={disconnecting} onClick={() => void confirmDisconnectOAuth()}>
+              确认断开
+            </Button>
+          </>
+        }
+      >
+        <p>
+          将清除「{disconnectTarget?.name || disconnectTarget?.email}」保存在本地的 OAuth 令牌，并尝试通知 Provider 撤销授权；邮箱配置、已同步邮件和已导入交易会保留。之后需重新授权才能继续同步。
+        </p>
       </Modal>
 
       <Modal

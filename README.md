@@ -185,6 +185,17 @@ curl http://localhost:8080/api/v1/accounts
 | `ONCHAIN_RPC_URL` | 公共 Ethereum RPC | 可选的链上钱包 JSON-RPC 节点 |
 | `ONCHAIN_ADDRESS` | `0xC2fFc1Ad6Ce607175D3Ace3bCB88806892faBFbD` | 链上钱包页面默认地址 |
 | `ONCHAIN_CACHE_FILE` | `data/onchain-index-<地址>.json` | 本地交易索引文件（显式设置则为固定路径） |
+| `MAIL_SECRET_KEY` | 空 | 邮箱密码与 OAuth 令牌加密密钥；留空使用本地密钥文件 |
+| `MAIL_KEY_FILE` | `data/mail.key` | 本地邮箱加密密钥文件（自动生成，权限 0600） |
+| `MAIL_SYNC_INTERVAL` | `15m` | 邮箱后台同步间隔；`0` 关闭自动同步 |
+| `GOOGLE_OAUTH_CLIENT_ID` | 空 | Gmail OAuth 客户端 ID |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | 空 | Gmail OAuth 客户端密钥 |
+| `MICROSOFT_OAUTH_CLIENT_ID` | 空 | Outlook/Microsoft OAuth 客户端 ID |
+| `MICROSOFT_OAUTH_CLIENT_SECRET` | 空 | Outlook/Microsoft OAuth 客户端密钥 |
+| `MAIL_OAUTH_REDIRECT_URL` | 按请求 Host 生成 | OAuth 回调地址（需在 Provider 注册） |
+| `MAIL_OAUTH_FRONTEND_URL` | 空 | OAuth 回调后的前端地址；留空使用相对路径 `/mail` |
+
+Gmail/Outlook 邮箱同步需在 Google Cloud / Microsoft Entra 注册 OAuth 应用，并将回调地址（默认 `http://<host>/api/v1/mail/oauth/callback`，可用 `MAIL_OAUTH_REDIRECT_URL` 覆盖）加入允许的回调 URI；详细接口见 [`docs/api.md`](docs/api.md)。
 
 已弃用配置、旧版 API 字段与 v1.0 移除计划见 [`docs/deprecations.md`](docs/deprecations.md)。
 

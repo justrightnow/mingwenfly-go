@@ -320,6 +320,7 @@ CREATE TABLE IF NOT EXISTS mail_oauth_states (
     owner_id TEXT NOT NULL DEFAULT '',
     provider TEXT NOT NULL,
     redirect_uri TEXT NOT NULL,
+    code_verifier_cipher TEXT NOT NULL DEFAULT '',
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL
 );

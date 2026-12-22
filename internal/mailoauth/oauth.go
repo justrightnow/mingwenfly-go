@@ -4,6 +4,8 @@ package mailoauth
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -28,6 +30,7 @@ type ProviderConfig struct {
 	ClientSecret string
 	AuthURL      string
 	TokenURL     string
+	RevokeURL    string
 	UserInfoURL  string
 	Scopes       []string
 	IMAPHost     string
@@ -53,6 +56,7 @@ func DefaultConfig(googleClientID, googleClientSecret, microsoftClientID, micros
 			ClientSecret: googleClientSecret,
 			AuthURL:      "https://accounts.google.com/o/oauth2/v2/auth",
 			TokenURL:     "https://oauth2.googleapis.com/token",
+			RevokeURL:    "https://oauth2.googleapis.com/revoke",
 			UserInfoURL:  "https://openidconnect.googleapis.com/v1/userinfo",
 			Scopes:       []string{"openid", "email", "https://mail.google.com/"},
 			IMAPHost:     "imap.gmail.com",
@@ -133,9 +137,24 @@ func (c *Client) Configured(name string) bool {
 		strings.TrimSpace(p.AuthURL) != "" && strings.TrimSpace(p.TokenURL) != ""
 }
 
-// AuthURL builds the authorization URL for provider with a one-time state and
-// redirect URI.
-func (c *Client) AuthURL(provider, state, redirectURI string) (string, error) {
+// NewCodeVerifier returns a random RFC 7636 PKCE code verifier.
+func NewCodeVerifier() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// CodeChallengeS256 derives the S256 PKCE challenge for a verifier.
+func CodeChallengeS256(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// AuthURL builds the authorization URL for provider with a one-time state,
+// redirect URI and optional PKCE S256 challenge.
+func (c *Client) AuthURL(provider, state, redirectURI, codeChallenge string) (string, error) {
 	p, ok := c.Provider(provider)
 	if !ok {
 		return "", fmt.Errorf("unsupported OAuth provider %q", provider)
@@ -159,6 +178,10 @@ func (c *Client) AuthURL(provider, state, redirectURI string) (string, error) {
 	q.Set("response_type", "code")
 	q.Set("scope", strings.Join(p.Scopes, " "))
 	q.Set("state", state)
+	if codeChallenge != "" {
+		q.Set("code_challenge", codeChallenge)
+		q.Set("code_challenge_method", "S256")
+	}
 	for key, values := range p.AuthParams {
 		q.Del(key)
 		for _, value := range values {
@@ -167,6 +190,48 @@ func (c *Client) AuthURL(provider, state, redirectURI string) (string, error) {
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
+}
+
+// Revoke asks the provider to revoke a refresh token. Providers without a
+// revocation endpoint are a no-op; callers can still discard local tokens.
+func (c *Client) Revoke(ctx context.Context, provider, token string) error {
+	p, ok := c.Provider(provider)
+	if !ok {
+		return fmt.Errorf("unsupported OAuth provider %q", provider)
+	}
+	if strings.TrimSpace(p.RevokeURL) == "" {
+		return nil
+	}
+	if strings.TrimSpace(token) == "" {
+		return nil
+	}
+	form := url.Values{}
+	form.Set("token", token)
+	form.Set("token_type_hint", "refresh_token")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.RevokeURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("%s OAuth 撤销请求失败: %w", p.Name, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var oerr oauthErrorResponse
+		_ = json.Unmarshal(body, &oerr)
+		msg := strings.TrimSpace(oerr.ErrorDescription)
+		if msg == "" {
+			msg = strings.TrimSpace(oerr.Error)
+		}
+		if msg == "" {
+			msg = resp.Status
+		}
+		return fmt.Errorf("%s OAuth 撤销被拒绝: %s", p.Name, msg)
+	}
+	return nil
 }
 
 // Token is an OAuth token response.
@@ -189,8 +254,9 @@ func (t Token) ExpiresAt(now time.Time) time.Time {
 	return now.Add(time.Duration(lifetime) * time.Second)
 }
 
-// Exchange swaps an authorization code for tokens.
-func (c *Client) Exchange(ctx context.Context, provider, code, redirectURI string) (Token, error) {
+// Exchange swaps an authorization code for tokens. When codeVerifier is set it
+// is sent as the PKCE code_verifier matching the authorization challenge.
+func (c *Client) Exchange(ctx context.Context, provider, code, redirectURI, codeVerifier string) (Token, error) {
 	p, ok := c.Provider(provider)
 	if !ok {
 		return Token{}, fmt.Errorf("unsupported OAuth provider %q", provider)
@@ -207,6 +273,9 @@ func (c *Client) Exchange(ctx context.Context, provider, code, redirectURI strin
 	form.Set("redirect_uri", redirectURI)
 	form.Set("client_id", p.ClientID)
 	form.Set("client_secret", p.ClientSecret)
+	if codeVerifier != "" {
+		form.Set("code_verifier", codeVerifier)
+	}
 	return c.tokenRequest(ctx, p, form)
 }
 

@@ -154,6 +154,17 @@ export interface MailFolderState {
 
 export type MailOAuthProvider = 'gmail' | 'outlook';
 
+export interface MailOAuthProviders {
+  redirect_url: string;
+  providers: Record<MailOAuthProvider, { label: string; configured: boolean }>;
+}
+
+export interface MailOAuthDisconnectResult {
+  account_id: string;
+  remote_revoked: boolean;
+  warning?: string;
+}
+
 export interface MailAccount {
   id: string;
   name: string;
@@ -616,6 +627,9 @@ export const api = {
     request<MailSyncResult>(`/mail/accounts/${id}/sync${full ? '?full=1' : ''}`, { method: 'POST' }),
   startMailOAuth: (provider: MailOAuthProvider) =>
     request<{ provider: string; auth_url: string }>(`/mail/oauth/${provider}/start`, { method: 'POST' }),
+  mailOAuthProviders: () => request<MailOAuthProviders>('/mail/oauth/providers'),
+  disconnectMailOAuth: (id: string) =>
+    request<MailOAuthDisconnectResult>(`/mail/accounts/${id}/oauth/disconnect`, { method: 'POST' }),
   mailMessages: (accountId?: string, limit?: number) =>
     list<MailMessage>(`/mail/messages${buildQuery({ account_id: accountId, limit })}`),
   mailMessage: (id: string) => request<MailMessage>(`/mail/messages/${id}`),

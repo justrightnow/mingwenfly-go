@@ -59,7 +59,8 @@ func (s *Server) startMailOAuth(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New(mailOAuthConfigHint(provider)))
 		return
 	}
-	if _, err := s.mailCipher(); err != nil {
+	cipher, err := s.mailCipher()
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -68,14 +69,24 @@ func (s *Server) startMailOAuth(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	verifier, err := mailoauth.NewCodeVerifier()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	verifierCipher, err := cipher.Encrypt(verifier)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	redirectURI := s.mailOAuthRedirectURI(r)
-	authURL, err := s.mailOAuth.AuthURL(provider, state, redirectURI)
+	authURL, err := s.mailOAuth.AuthURL(provider, state, redirectURI, mailoauth.CodeChallengeS256(verifier))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	expiresAt := time.Now().UTC().Add(10 * time.Minute)
-	if err := s.store.CreateMailOAuthState(r.Context(), state, provider, redirectURI, expiresAt); err != nil {
+	if err := s.store.CreateMailOAuthState(r.Context(), state, provider, redirectURI, verifierCipher, expiresAt); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -172,7 +183,20 @@ func (s *Server) mailOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		s.redirectMailOAuthError(w, r, st.Provider, mailOAuthConfigHint(st.Provider))
 		return
 	}
-	token, err := s.mailOAuth.Exchange(ctx, st.Provider, code, st.RedirectURI)
+	cipher, err := s.mailCipher()
+	if err != nil {
+		s.redirectMailOAuthError(w, r, st.Provider, err.Error())
+		return
+	}
+	codeVerifier := ""
+	if st.CodeVerifierCipher != "" {
+		codeVerifier, err = cipher.Decrypt(st.CodeVerifierCipher)
+		if err != nil {
+			s.redirectMailOAuthError(w, r, st.Provider, "OAuth state 校验失败，请重新授权")
+			return
+		}
+	}
+	token, err := s.mailOAuth.Exchange(ctx, st.Provider, code, st.RedirectURI, codeVerifier)
 	if err != nil {
 		s.redirectMailOAuthError(w, r, st.Provider, err.Error())
 		return
@@ -185,11 +209,6 @@ func (s *Server) mailOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	email = strings.TrimSpace(email)
 	if email == "" || !strings.Contains(email, "@") {
 		s.redirectMailOAuthError(w, r, st.Provider, "OAuth 未返回有效的邮箱地址")
-		return
-	}
-	cipher, err := s.mailCipher()
-	if err != nil {
-		s.redirectMailOAuthError(w, r, st.Provider, err.Error())
 		return
 	}
 	existing, err := s.store.GetMailAccountByProviderEmail(ctx, st.Provider, email)
@@ -220,6 +239,7 @@ func (s *Server) mailOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	providerCfg, _ := s.mailOAuth.Provider(st.Provider)
 	var account domain.MailAccount
 	if hasExisting {
+		wasConnected := existing.HasOAuth
 		account = existing
 		account.Provider = st.Provider
 		account.OAuthRefreshCipher = refreshCipher
@@ -228,6 +248,9 @@ func (s *Server) mailOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		account.OAuthScope = token.Scope
 		account.HasOAuth = true
 		account.LastError = ""
+		if !wasConnected {
+			account.Enabled = true
+		}
 		if strings.TrimSpace(account.IMAPHost) == "" {
 			account.IMAPHost = providerCfg.IMAPHost
 		}
@@ -277,6 +300,74 @@ func (s *Server) mailOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.store.CreateAuditEntry(ctx, "", "mail.oauth_connected", "mail_account", account.ID, st.Provider+" "+email)
 	s.redirectMailOAuthSuccess(w, r, st.Provider, account.ID)
+}
+
+func (s *Server) mailOAuthProviders(w http.ResponseWriter, r *http.Request) {
+	gmailConfigured := s.mailOAuth != nil && s.mailOAuth.Configured(mailoauth.ProviderGmail)
+	outlookConfigured := s.mailOAuth != nil && s.mailOAuth.Configured(mailoauth.ProviderOutlook)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"redirect_url": s.mailOAuthRedirectURI(r),
+		"providers": map[string]any{
+			mailoauth.ProviderGmail:   map[string]any{"label": "Gmail", "configured": gmailConfigured},
+			mailoauth.ProviderOutlook: map[string]any{"label": "Outlook", "configured": outlookConfigured},
+		},
+	})
+}
+
+type mailOAuthDisconnectResult struct {
+	AccountID     string `json:"account_id"`
+	RemoteRevoked bool   `json:"remote_revoked"`
+	Warning       string `json:"warning,omitempty"`
+}
+
+func (s *Server) disconnectMailOAuth(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	account, err := s.store.GetMailAccount(ctx, chi.URLParam(r, "id"))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, errors.New("mail account not found"))
+		} else {
+			writeErr(w, http.StatusInternalServerError, err)
+		}
+		return
+	}
+	if !isMailOAuthProvider(account.Provider) {
+		writeErr(w, http.StatusBadRequest, errors.New("该邮箱不是 OAuth 授权账号"))
+		return
+	}
+	cipher, err := s.mailCipher()
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	result := mailOAuthDisconnectResult{AccountID: account.ID}
+	if account.OAuthRefreshCipher != "" && s.mailOAuth != nil {
+		refresh, err := cipher.Decrypt(account.OAuthRefreshCipher)
+		if err != nil {
+			result.Warning = "无法解密 refresh token，已仅清除本地授权"
+		} else if strings.TrimSpace(refresh) != "" {
+			if p, ok := s.mailOAuth.Provider(account.Provider); ok && strings.TrimSpace(p.RevokeURL) != "" {
+				if err := s.mailOAuth.Revoke(ctx, account.Provider, refresh); err != nil {
+					result.Warning = err.Error()
+				} else {
+					result.RemoteRevoked = true
+				}
+			}
+		}
+	}
+	account.OAuthRefreshCipher = ""
+	account.OAuthAccessCipher = ""
+	account.OAuthExpiresAt = nil
+	account.OAuthScope = ""
+	account.HasOAuth = false
+	account.Enabled = false
+	account.LastError = "OAuth 授权已断开，请重新授权"
+	if err := s.store.UpdateMailAccount(ctx, account); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.audit(r, "mail.oauth_disconnected", "mail_account", account.ID, account.Provider)
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) mailOAuthAccessToken(ctx context.Context, account *domain.MailAccount) (string, error) {

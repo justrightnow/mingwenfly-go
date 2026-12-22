@@ -146,11 +146,11 @@ func (s *Store) GetMailAccountByProviderEmail(ctx context.Context, provider, ema
 
 // CreateMailOAuthState stores a one-time OAuth state value scoped to the
 // current owner. Expired states are pruned opportunistically.
-func (s *Store) CreateMailOAuthState(ctx context.Context, state, provider, redirectURI string, expiresAt time.Time) error {
+func (s *Store) CreateMailOAuthState(ctx context.Context, state, provider, redirectURI, codeVerifierCipher string, expiresAt time.Time) error {
 	now := time.Now().UTC()
 	_ = s.exec(ctx, `DELETE FROM mail_oauth_states WHERE expires_at <= ?`, now.Format(time.RFC3339Nano))
-	return s.exec(ctx, `INSERT INTO mail_oauth_states(state,owner_id,provider,redirect_uri,expires_at,created_at) VALUES (?,?,?,?,?,?)`,
-		state, s.owner(ctx), provider, redirectURI, expiresAt.UTC().Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	return s.exec(ctx, `INSERT INTO mail_oauth_states(state,owner_id,provider,redirect_uri,code_verifier_cipher,expires_at,created_at) VALUES (?,?,?,?,?,?,?)`,
+		state, s.owner(ctx), provider, redirectURI, codeVerifierCipher, expiresAt.UTC().Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
 }
 
 // ConsumeMailOAuthState atomically reads and deletes a non-expired state.
@@ -159,8 +159,8 @@ func (s *Store) ConsumeMailOAuthState(ctx context.Context, state string) (domain
 	var expires, created string
 	expired := false
 	err := s.withTx(ctx, func(tx *Store) error {
-		if err := tx.queryRow(ctx, `SELECT state,owner_id,provider,redirect_uri,expires_at,created_at FROM mail_oauth_states WHERE state=?`, state).
-			Scan(&out.State, &out.OwnerID, &out.Provider, &out.RedirectURI, &expires, &created); err != nil {
+		if err := tx.queryRow(ctx, `SELECT state,owner_id,provider,redirect_uri,code_verifier_cipher,expires_at,created_at FROM mail_oauth_states WHERE state=?`, state).
+			Scan(&out.State, &out.OwnerID, &out.Provider, &out.RedirectURI, &out.CodeVerifierCipher, &expires, &created); err != nil {
 			return err
 		}
 		out.ExpiresAt, _ = time.Parse(time.RFC3339Nano, expires)

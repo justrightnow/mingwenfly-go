@@ -20,7 +20,12 @@ func fakeIDToken(email string) string {
 func TestAuthURLIncludesOAuthParameters(t *testing.T) {
 	cfg := DefaultConfig("google-id", "google-secret", "ms-id", "ms-secret", "https://app.example/api/v1/mail/oauth/callback")
 	c := New(cfg)
-	raw, err := c.AuthURL(ProviderGmail, "state-123", cfg.RedirectURL)
+	verifier, err := NewCodeVerifier()
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenge := CodeChallengeS256(verifier)
+	raw, err := c.AuthURL(ProviderGmail, "state-123", cfg.RedirectURL, challenge)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,13 +36,14 @@ func TestAuthURLIncludesOAuthParameters(t *testing.T) {
 	q := u.Query()
 	if u.Host != "accounts.google.com" || q.Get("client_id") != "google-id" ||
 		q.Get("redirect_uri") != cfg.RedirectURL || q.Get("response_type") != "code" ||
-		q.Get("state") != "state-123" || q.Get("access_type") != "offline" || q.Get("prompt") != "consent" {
+		q.Get("state") != "state-123" || q.Get("access_type") != "offline" || q.Get("prompt") != "consent" ||
+		q.Get("code_challenge") != challenge || q.Get("code_challenge_method") != "S256" {
 		t.Fatalf("unexpected auth url: %s", raw)
 	}
 	if !strings.Contains(q.Get("scope"), "https://mail.google.com/") {
 		t.Fatalf("missing gmail scope: %q", q.Get("scope"))
 	}
-	outlook, err := c.AuthURL(ProviderOutlook, "state-456", cfg.RedirectURL)
+	outlook, err := c.AuthURL(ProviderOutlook, "state-456", cfg.RedirectURL, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +70,8 @@ func TestExchangeRefreshAndUserEmail(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			if r.Form.Get("grant_type") == "authorization_code" {
-				if r.Form.Get("code") != "code-1" || r.Form.Get("redirect_uri") != "https://app.example/cb" {
+				if r.Form.Get("code") != "code-1" || r.Form.Get("redirect_uri") != "https://app.example/cb" ||
+					r.Form.Get("code_verifier") != "verifier-1" {
 					t.Errorf("bad code exchange form: %v", r.Form)
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -104,7 +111,7 @@ func TestExchangeRefreshAndUserEmail(t *testing.T) {
 	cfg.Outlook.UserInfoURL = srv.URL + "/userinfo"
 	c := New(cfg)
 
-	token, err := c.Exchange(context.Background(), ProviderGmail, "code-1", "https://app.example/cb")
+	token, err := c.Exchange(context.Background(), ProviderGmail, "code-1", "https://app.example/cb", "verifier-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +159,49 @@ func TestUnconfiguredProviderRejected(t *testing.T) {
 	if c.Configured(ProviderGmail) || c.Configured(ProviderOutlook) {
 		t.Fatal("empty credentials must not be considered configured")
 	}
-	if _, err := c.AuthURL(ProviderGmail, "state", "https://app/cb"); err == nil {
+	if _, err := c.AuthURL(ProviderGmail, "state", "https://app/cb", ""); err == nil {
 		t.Fatal("expected unconfigured provider error")
+	}
+}
+
+func TestPKCEChallengeVectorAndVerifier(t *testing.T) {
+	if got := CodeChallengeS256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"); got != "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM" {
+		t.Fatalf("S256 challenge = %q", got)
+	}
+	v1, err := NewCodeVerifier()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := NewCodeVerifier()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v1) < 43 || len(v1) > 128 || v1 == v2 {
+		t.Fatalf("unexpected verifier: %q / %q", v1, v2)
+	}
+}
+
+func TestRevokeToken(t *testing.T) {
+	var gotToken, gotHint string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse revoke form: %v", err)
+		}
+		gotToken = r.Form.Get("token")
+		gotHint = r.Form.Get("token_type_hint")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	cfg := DefaultConfig("id", "secret", "", "", "")
+	cfg.Gmail.RevokeURL = srv.URL + "/revoke"
+	c := New(cfg)
+	if err := c.Revoke(context.Background(), ProviderGmail, "refresh-1"); err != nil {
+		t.Fatal(err)
+	}
+	if gotToken != "refresh-1" || gotHint != "refresh_token" {
+		t.Fatalf("revoke form token=%q hint=%q", gotToken, gotHint)
+	}
+	if err := c.Revoke(context.Background(), ProviderOutlook, "refresh-2"); err != nil {
+		t.Fatalf("provider without revoke endpoint should be a no-op: %v", err)
 	}
 }

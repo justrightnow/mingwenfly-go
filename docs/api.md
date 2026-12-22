@@ -28,8 +28,10 @@ Base path: `/api/v1`
 - `GET/POST /mail/accounts`, `PUT/DELETE /mail/accounts/{id}` — manage IMAP mailbox accounts (password/app-password or Gmail/Outlook OAuth)
 - `POST /mail/accounts/{id}/sync` — sync one mailbox now (`?full=1` re-fetches history); `GET /mail/messages`, `GET /mail/messages/{id}` — synchronized bill emails and CSV/TSV attachments
 - `POST /mail/attachments/{id}/preview`, `POST /mail/attachments/{id}/import` — preview and import a mailbox attachment through the import workbench
-- `POST /mail/oauth/{provider}/start` — create a one-time OAuth state and return the Gmail (`gmail`) or Outlook (`outlook`) authorization URL; requires `GOOGLE_OAUTH_CLIENT_ID`/`GOOGLE_OAUTH_CLIENT_SECRET` or `MICROSOFT_OAUTH_CLIENT_ID`/`MICROSOFT_OAUTH_CLIENT_SECRET`
-- `GET /mail/oauth/callback` — public OAuth callback; exchanges the code, resolves the mailbox email, encrypts tokens, creates/updates the account, and redirects to the SPA `/mail` page
+- `POST /mail/oauth/{provider}/start` — create a one-time OAuth state with PKCE S256 and return the Gmail (`gmail`) or Outlook (`outlook`) authorization URL; requires `GOOGLE_OAUTH_CLIENT_ID`/`GOOGLE_OAUTH_CLIENT_SECRET` or `MICROSOFT_OAUTH_CLIENT_ID`/`MICROSOFT_OAUTH_CLIENT_SECRET`
+- `GET /mail/oauth/providers` — report which OAuth providers are configured and the callback URL to register
+- `GET /mail/oauth/callback` — public OAuth callback; consumes the one-time state, verifies PKCE, exchanges the code, resolves the mailbox email, encrypts tokens, creates/updates the account, and redirects to the SPA `/mail` page
+- `POST /mail/accounts/{id}/oauth/disconnect` — revoke the remote refresh token when the provider supports revocation, clear local OAuth tokens, and disable the account until reauthorized
 - `GET /transactions/export` — export one row per transaction group as CSV; supports the same filters as `GET /transactions`
 - `POST /rules`, `GET /rules`, `GET /rules/{id}`, `PUT /rules/{id}`, `DELETE /rules/{id}`, `POST /rules/test`, `POST /rules/run` (`rule_id`, `dry_run`)
 - `POST /rule-groups`, `GET /rule-groups`, `PUT /rule-groups/{id}`, `DELETE /rule-groups/{id}`

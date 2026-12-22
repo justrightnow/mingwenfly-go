@@ -177,6 +177,8 @@ func (s *Server) Router() http.Handler {
 		r.Post("/mail/accounts/{id}/sync", s.syncMailAccount)
 		r.Get("/mail/oauth/callback", s.mailOAuthCallback)
 		r.Post("/mail/oauth/{provider}/start", s.startMailOAuth)
+		r.Get("/mail/oauth/providers", s.mailOAuthProviders)
+		r.Post("/mail/accounts/{id}/oauth/disconnect", s.disconnectMailOAuth)
 		r.Get("/mail/messages", s.listMailMessages)
 		r.Get("/mail/messages/{id}", s.getMailMessage)
 		r.Post("/mail/attachments/{id}/preview", s.previewMailAttachment)

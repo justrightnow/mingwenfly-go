@@ -209,6 +209,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		{"mail_accounts", "oauth_access_cipher", "TEXT NOT NULL DEFAULT ''"},
 		{"mail_accounts", "oauth_expires_at", "TEXT"},
 		{"mail_accounts", "oauth_scope", "TEXT NOT NULL DEFAULT ''"},
+		{"mail_oauth_states", "code_verifier_cipher", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, c := range columns {
 		if err := s.ensureColumn(ctx, c.table, c.column, c.ddl); err != nil {
