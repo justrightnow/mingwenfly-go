@@ -104,6 +104,7 @@ curl http://localhost:8080/api/v1/accounts
 | `MAIL_SECRET_KEY` | empty | Encryption key for mailbox passwords and OAuth tokens; uses the key file when empty |
 | `MAIL_KEY_FILE` | `data/mail.key` | Local mailbox encryption key file (generated with mode 0600) |
 | `MAIL_SYNC_INTERVAL` | `15m` | Background mailbox sync interval; `0` disables automatic sync |
+| `RECURRENCE_SYNC_INTERVAL` | `15m` | Background recurrence execution interval; `0` disables automatic execution |
 | `GOOGLE_OAUTH_CLIENT_ID` | empty | Gmail OAuth client ID |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | empty | Gmail OAuth client secret |
 | `MICROSOFT_OAUTH_CLIENT_ID` | empty | Outlook/Microsoft OAuth client ID |

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -176,7 +177,7 @@ type recurrenceRunResult struct {
 
 // executeRecurrence creates the transaction for the recurrence's next date and
 // advances its schedule.
-func (s *Server) executeRecurrence(ctx context.Context, r *http.Request, rec domain.Recurrence) (recurrenceRunResult, domain.Recurrence, error) {
+func (s *Server) executeRecurrence(ctx context.Context, actor string, rec domain.Recurrence) (recurrenceRunResult, domain.Recurrence, error) {
 	if err := recurrence.CanRun(rec); err != nil {
 		return recurrenceRunResult{}, rec, err
 	}
@@ -217,7 +218,7 @@ func (s *Server) executeRecurrence(ctx context.Context, r *http.Request, rec dom
 	})
 	s.createNotification(ctx, "Recurrence executed: "+rec.Name,
 		fmt.Sprintf("Created transaction of %s %s; next date %s", rec.Amount, rec.Currency, next.Format("2006-01-02")), "info")
-	_ = s.store.CreateAuditEntry(ctx, s.actor(r), "recurrence.executed", "recurrence", rec.ID, next.Format(time.RFC3339))
+	_ = s.store.CreateAuditEntry(ctx, actor, "recurrence.executed", "recurrence", rec.ID, next.Format(time.RFC3339))
 	out := recurrenceRunResult{
 		RecurrenceID: rec.ID, Name: rec.Name, Date: runDate, GroupID: prep.groupID,
 		NextDate: next, RemainingRepetitions: remaining, Active: active, Transactions: prep.lines,
@@ -236,7 +237,7 @@ func (s *Server) runRecurrence(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	res, _, err := s.executeRecurrence(r.Context(), r, rec)
+	res, _, err := s.executeRecurrence(r.Context(), s.actor(r), rec)
 	if err != nil {
 		if errors.Is(err, store.ErrRecurrenceConflict) {
 			writeErr(w, http.StatusConflict, errors.New("recurrence changed concurrently; retry"))
@@ -249,6 +250,35 @@ func (s *Server) runRecurrence(w http.ResponseWriter, r *http.Request) {
 		"created": true, "next_date": res.NextDate, "remaining_repetitions": res.RemainingRepetitions,
 		"active": res.Active, "transactions": res.Transactions,
 	})
+}
+
+func (s *Server) runDueRecurrenceList(ctx context.Context, actor string, items []domain.Recurrence, asOf time.Time) ([]recurrenceRunResult, []map[string]any, int) {
+	const maxRuns = 500
+	results := make([]recurrenceRunResult, 0)
+	failures := make([]map[string]any, 0)
+	executed := 0
+	for _, rec := range items {
+		for executed < maxRuns {
+			if err := recurrence.CanRun(rec); err != nil {
+				break
+			}
+			if rec.NextDate.After(asOf) {
+				break
+			}
+			res, updated, err := s.executeRecurrence(ctx, actor, rec)
+			if err != nil {
+				failures = append(failures, map[string]any{"recurrence_id": rec.ID, "name": rec.Name, "error": err.Error()})
+				break
+			}
+			results = append(results, res)
+			rec = updated
+			executed++
+		}
+		if executed >= maxRuns {
+			break
+		}
+	}
+	return results, failures, executed
 }
 
 func (s *Server) runDueRecurrences(w http.ResponseWriter, r *http.Request) {
@@ -280,32 +310,64 @@ func (s *Server) runDueRecurrences(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	const maxRuns = 500
-	var results []recurrenceRunResult
-	failures := []map[string]any{}
-	executed := 0
-	for _, rec := range items {
-		for executed < maxRuns {
-			if err := recurrence.CanRun(rec); err != nil {
-				break
-			}
-			if rec.NextDate.After(asOf) {
-				break
-			}
-			res, updated, err := s.executeRecurrence(r.Context(), r, rec)
-			if err != nil {
-				failures = append(failures, map[string]any{"recurrence_id": rec.ID, "name": rec.Name, "error": err.Error()})
-				break
-			}
-			results = append(results, res)
-			rec = updated
-			executed++
-		}
-		if executed >= maxRuns {
-			break
-		}
-	}
+	results, failures, executed := s.runDueRecurrenceList(r.Context(), s.actor(r), items, asOf)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"as_of": asOf, "executed": executed, "results": results, "failures": failures,
 	})
+}
+
+// StartRecurrenceRunner executes due recurring transactions in the background
+// for every owner. It runs once immediately and then on each interval.
+func (s *Server) StartRecurrenceRunner(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		return
+	}
+	go func() {
+		s.runDueRecurrencesOnce(ctx, time.Now().UTC())
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.runDueRecurrencesOnce(ctx, time.Now().UTC())
+			}
+		}
+	}()
+}
+
+// runDueRecurrencesOnce executes due recurrences across all owners and returns
+// the number of occurrences created. Failures are logged and do not stop other
+// owners or recurrences from running.
+func (s *Server) runDueRecurrencesOnce(ctx context.Context, asOf time.Time) int {
+	items, err := s.store.ListAllRecurrences(ctx)
+	if err != nil {
+		log.Printf("recurrence runner: list recurrences: %v", err)
+		return 0
+	}
+	byOwner := make(map[string][]domain.Recurrence)
+	order := make([]string, 0)
+	for _, item := range items {
+		if _, ok := byOwner[item.OwnerID]; !ok {
+			order = append(order, item.OwnerID)
+		}
+		byOwner[item.OwnerID] = append(byOwner[item.OwnerID], item.Recurrence)
+	}
+	total := 0
+	for _, owner := range order {
+		if ctx.Err() != nil {
+			return total
+		}
+		ownerCtx := store.WithOwner(ctx, owner)
+		_, failures, executed := s.runDueRecurrenceList(ownerCtx, "system", byOwner[owner], asOf)
+		total += executed
+		for _, failure := range failures {
+			log.Printf("recurrence runner: owner=%q recurrence=%v error=%v", owner, failure["name"], failure["error"])
+		}
+	}
+	if total > 0 {
+		log.Printf("recurrence runner: executed %d due occurrence(s)", total)
+	}
+	return total
 }

@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { api, ApiError, UNAUTHORIZED_EVENT } from './api';
 import { Layout } from './components/Layout';
 import { LoginPage } from './pages/Login';
+import { DashboardPage } from './pages/Dashboard';
 import { AccountsPage } from './pages/Accounts';
 import { TransactionsPage } from './pages/Transactions';
 import { ReportsPage } from './pages/Reports';
@@ -60,6 +61,7 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route element={<Layout onLogout={() => void probe()} />}>
+          <Route path="/" element={<DashboardPage />} />
           <Route path="/accounts" element={<AccountsPage />} />
           <Route path="/transactions" element={<TransactionsPage />} />
           <Route path="/reports" element={<ReportsPage />} />
@@ -70,7 +72,7 @@ export default function App() {
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/imports" element={<ImportPage />} />
           <Route path="/mail" element={<MailPage />} />
-          <Route path="*" element={<Navigate to="/accounts" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </BrowserRouter>

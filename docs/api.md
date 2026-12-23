@@ -38,6 +38,7 @@ Base path: `/api/v1`
 - `POST /rule-groups`, `GET /rule-groups`, `PUT /rule-groups/{id}`, `DELETE /rule-groups/{id}`
 - `POST /recurrences`, `GET /recurrences`, `GET /recurrences/{id}`, `PUT /recurrences/{id}`, `DELETE /recurrences/{id}`, `POST /recurrences/{id}/run`
 - `POST /recurrences/run-due` — execute all due recurrences up to `as_of` (query or JSON body, defaults to now); catches up missed occurrences
+- Recurrence background runner — executes due recurrences for every owner on startup and every `RECURRENCE_SYNC_INTERVAL` (default `15m`, `0` disables); executions create transactions, notifications and `recurrence.executed` webhook events
 - `POST /webhooks`, `GET /webhooks`, `GET /webhooks/{id}`, `PUT /webhooks/{id}`, `DELETE /webhooks/{id}` — manage webhooks (`events` empty = all events, supports `transaction.*` wildcards)
 - `GET /webhook-events` — list supported webhook event names
 - `POST /webhooks/{id}/test` — send a `webhook.test` delivery

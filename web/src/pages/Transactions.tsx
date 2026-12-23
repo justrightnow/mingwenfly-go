@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   api,
   type Account,
+  type BudgetUsage,
   type Category,
+  type Tag,
   type Transaction,
   type TransactionType,
 } from '../api';
@@ -57,8 +60,21 @@ interface TxForm {
   date: string;
   description: string;
   category_id: string;
+  budget_id: string;
+  tag_ids: string[];
   notes: string;
   cleared: boolean;
+  reconciled: boolean;
+}
+
+interface TxEditForm {
+  description: string;
+  category_id: string;
+  budget_id: string;
+  tag_ids: string[];
+  notes: string;
+  cleared: boolean;
+  reconciled: boolean;
 }
 
 const txTypes: TransactionType[] = ['withdrawal', 'deposit', 'transfer', 'opening_balance', 'reconciliation'];
@@ -88,8 +104,11 @@ const toLabels: Record<TransactionType, string> = {
 };
 
 export function TransactionsPage() {
+  const [searchParams] = useSearchParams();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [budgets, setBudgets] = useState<BudgetUsage[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [deleted, setDeleted] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -97,16 +116,17 @@ export function TransactionsPage() {
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState<'active' | 'deleted'>('active');
 
-  const [filters, setFilters] = useState({
-    accountId: '',
-    type: '',
-    categoryId: '',
-    dateFrom: '',
-    dateTo: '',
-    search: '',
-  });
+  const [filters, setFilters] = useState(() => ({
+    accountId: searchParams.get('account_id') ?? '',
+    type: searchParams.get('type') ?? '',
+    categoryId: searchParams.get('category_id') ?? '',
+    tagId: searchParams.get('tag_id') ?? '',
+    dateFrom: searchParams.get('date_from') ?? '',
+    dateTo: searchParams.get('date_to') ?? '',
+    search: searchParams.get('search') ?? '',
+  }));
 
-  const [createOpen, setCreateOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(() => searchParams.get('new') === '1');
   const [form, setForm] = useState<TxForm>({
     type: 'withdrawal',
     currency: 'CNY',
@@ -116,16 +136,36 @@ export function TransactionsPage() {
     date: toDateInput(new Date()),
     description: '',
     category_id: '',
+    budget_id: '',
+    tag_ids: [],
     notes: '',
     cleared: false,
+    reconciled: false,
   });
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
   const [newCategoryOpen, setNewCategoryOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [categoryBusy, setCategoryBusy] = useState(false);
+  const [newTagOpen, setNewTagOpen] = useState(false);
+  const [newTagName, setNewTagName] = useState('');
+  const [tagBusy, setTagBusy] = useState(false);
 
   const [detail, setDetail] = useState<TxGroup | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editGroup, setEditGroup] = useState<TxGroup | null>(null);
+  const [editForm, setEditForm] = useState<TxEditForm>({
+    description: '',
+    category_id: '',
+    budget_id: '',
+    tag_ids: [],
+    notes: '',
+    cleared: false,
+    reconciled: false,
+  });
+  const [editError, setEditError] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+  const [reconcilingId, setReconcilingId] = useState('');
   const [deleting, setDeleting] = useState<TxGroup | null>(null);
   const [deleteError, setDeleteError] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -135,14 +175,18 @@ export function TransactionsPage() {
     setLoading(true);
     setError('');
     try {
-      const [acc, cats, txs, del] = await Promise.all([
+      const [acc, cats, budgetList, tagList, txs, del] = await Promise.all([
         api.accounts(),
         api.categories(),
+        api.budgets(),
+        api.tags(),
         api.transactions(),
         api.deletedTransactions(),
       ]);
       setAccounts(acc);
       setCategories(cats);
+      setBudgets(budgetList);
+      setTags(tagList);
       setTransactions(txs);
       setDeleted(del);
     } catch (err) {
@@ -158,6 +202,8 @@ export function TransactionsPage() {
 
   const accountMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
+  const budgetMap = useMemo(() => new Map(budgets.map((b) => [b.id, b.name])), [budgets]);
+  const tagMap = useMemo(() => new Map(tags.map((t) => [t.id, t.name])), [tags]);
   const currencies = useMemo(
     () => Array.from(new Set(accounts.map((a) => a.currency))).sort(),
     [accounts],
@@ -165,6 +211,8 @@ export function TransactionsPage() {
 
   const accountName = (id: string) => accountMap.get(id)?.name ?? '未知账户';
   const categoryName = (id?: string) => (id ? categoryMap.get(id) ?? '未分类' : '未分类');
+  const budgetName = (id?: string) => (id ? budgetMap.get(id) ?? '未知预算' : '—');
+  const tagNames = (ids?: string[]) => (ids ?? []).map((id) => tagMap.get(id) ?? '未知标签');
 
   const filtered = useMemo(() => {
     return transactions.filter((tx) => {
@@ -173,6 +221,7 @@ export function TransactionsPage() {
       }
       if (filters.type && tx.type !== filters.type) return false;
       if (filters.categoryId && tx.category_id !== filters.categoryId) return false;
+      if (filters.tagId && !(tx.tag_ids ?? []).includes(filters.tagId)) return false;
       const day = tx.date.slice(0, 10);
       if (filters.dateFrom && day < filters.dateFrom) return false;
       if (filters.dateTo && day > filters.dateTo) return false;
@@ -186,6 +235,8 @@ export function TransactionsPage() {
           accountName(tx.source_id),
           accountName(tx.target_id),
           categoryName(tx.category_id),
+          budgetName(tx.budget_id),
+          tagNames(tx.tag_ids).join(' '),
         ]
           .join(' ')
           .toLowerCase();
@@ -215,7 +266,13 @@ export function TransactionsPage() {
   }, [groups]);
 
   const hasFilters = Boolean(
-    filters.accountId || filters.type || filters.categoryId || filters.dateFrom || filters.dateTo || filters.search,
+    filters.accountId ||
+      filters.type ||
+      filters.categoryId ||
+      filters.tagId ||
+      filters.dateFrom ||
+      filters.dateTo ||
+      filters.search,
   );
 
   function openCreate() {
@@ -229,13 +286,37 @@ export function TransactionsPage() {
       date: toDateInput(new Date()),
       description: '',
       category_id: '',
+      budget_id: '',
+      tag_ids: [],
       notes: '',
       cleared: false,
+      reconciled: false,
     });
     setFormError('');
     setNewCategoryOpen(false);
     setNewCategoryName('');
+    setNewTagOpen(false);
+    setNewTagName('');
     setCreateOpen(true);
+  }
+
+  function toggleTag(selected: string[], tagId: string): string[] {
+    return selected.includes(tagId) ? selected.filter((id) => id !== tagId) : [...selected, tagId];
+  }
+
+  function openEdit(group: TxGroup) {
+    setEditGroup(group);
+    setEditForm({
+      description: group.primary.description,
+      category_id: group.primary.category_id ?? '',
+      budget_id: group.primary.budget_id ?? '',
+      tag_ids: group.primary.tag_ids ?? [],
+      notes: group.primary.notes ?? '',
+      cleared: group.primary.cleared,
+      reconciled: Boolean(group.primary.reconciled),
+    });
+    setEditError('');
+    setEditOpen(true);
   }
 
   async function submitTransaction(event: FormEvent) {
@@ -275,8 +356,11 @@ export function TransactionsPage() {
         description: form.description.trim(),
         date: `${form.date}T00:00:00Z`,
         category_id: form.category_id || undefined,
+        budget_id: form.budget_id || undefined,
+        tag_ids: form.tag_ids.length > 0 ? form.tag_ids : undefined,
         notes: form.notes.trim() || undefined,
-        cleared: form.cleared,
+        cleared: form.cleared || form.reconciled,
+        reconciled: form.reconciled,
       });
       setCreateOpen(false);
       setNotice('交易已记录，账户余额已同步更新');
@@ -303,6 +387,85 @@ export function TransactionsPage() {
       setFormError(errorMessage(err));
     } finally {
       setCategoryBusy(false);
+    }
+  }
+
+  async function createTagInline() {
+    const name = newTagName.trim();
+    if (!name) return;
+    setTagBusy(true);
+    setFormError('');
+    try {
+      const created = await api.createTag(name);
+      setTags((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+      setForm((prev) => ({ ...prev, tag_ids: [...prev.tag_ids, created.id] }));
+      setNewTagOpen(false);
+      setNewTagName('');
+    } catch (err) {
+      setFormError(errorMessage(err));
+    } finally {
+      setTagBusy(false);
+    }
+  }
+
+  async function submitEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!editGroup) return;
+    setEditError('');
+    setEditBusy(true);
+    try {
+      const updated = await api.updateTransaction(editGroup.primary.id, {
+        description: editForm.description.trim(),
+        category_id: editForm.category_id,
+        budget_id: editForm.budget_id,
+        notes: editForm.notes.trim(),
+        cleared: editForm.cleared || editForm.reconciled,
+        reconciled: editForm.reconciled,
+        tag_ids: editForm.tag_ids,
+      });
+      setEditOpen(false);
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              primary: updated,
+              lines: prev.lines.map((line) => (line.id === updated.id ? updated : line)),
+            }
+          : prev,
+      );
+      setNotice('交易已更新');
+      await load();
+    } catch (err) {
+      setEditError(errorMessage(err));
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  async function toggleReconcile(group: TxGroup) {
+    const target = !group.primary.reconciled;
+    setReconcilingId(group.id);
+    setError('');
+    try {
+      const updated = await api.reconcileTransaction(group.primary.id, {
+        reconciled: target,
+        cleared: target,
+      });
+      setNotice(target ? '交易已标记为已对账' : '已取消对账标记');
+      setDetail((prev) =>
+        prev && prev.id === group.id
+          ? {
+              ...prev,
+              primary: updated,
+              lines: prev.lines.map((line) => (line.id === updated.id ? updated : line)),
+            }
+          : prev,
+      );
+      await load();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setReconcilingId('');
     }
   }
 
@@ -444,6 +607,18 @@ export function TransactionsPage() {
               </option>
             ))}
           </Select>
+          <Select
+            value={filters.tagId}
+            onChange={(e) => setFilters({ ...filters, tagId: e.target.value })}
+            aria-label="按标签筛选"
+          >
+            <option value="">全部标签</option>
+            {tags.map((t) => (
+              <option key={t.id} value={t.id}>
+                #{t.name}
+              </option>
+            ))}
+          </Select>
           <Input
             type="date"
             value={filters.dateFrom}
@@ -462,7 +637,15 @@ export function TransactionsPage() {
               variant="quiet"
               type="button"
               onClick={() =>
-                setFilters({ accountId: '', type: '', categoryId: '', dateFrom: '', dateTo: '', search: '' })
+                setFilters({
+                  accountId: '',
+                  type: '',
+                  categoryId: '',
+                  tagId: '',
+                  dateFrom: '',
+                  dateTo: '',
+                  search: '',
+                })
               }
             >
               清除
@@ -533,6 +716,16 @@ export function TransactionsPage() {
                         </td>
                         <td>
                           <span className="category-tag">{categoryName(tx.category_id)}</span>
+                          {tagNames(tx.tag_ids).length > 0 ? (
+                            <span className="tx-tags">
+                              {tagNames(tx.tag_ids).map((name) => (
+                                <span className="tag-chip" key={name}>
+                                  #{name}
+                                </span>
+                              ))}
+                            </span>
+                          ) : null}
+                          {tx.reconciled ? <span className="reconciled-mark" title="已对账">✓ 对账</span> : null}
                         </td>
                         <td className={`num mono amount ${signed < 0 ? 'amount--out' : signed > 0 ? 'amount--in' : ''}`}>
                           {tx.type === 'transfer'
@@ -543,6 +736,16 @@ export function TransactionsPage() {
                           <div className="row-actions">
                             <button className="text-btn" onClick={() => setDetail(group)}>
                               详情
+                            </button>
+                            <button className="text-btn" onClick={() => openEdit(group)}>
+                              编辑
+                            </button>
+                            <button
+                              className="text-btn"
+                              disabled={reconcilingId === group.id}
+                              onClick={() => toggleReconcile(group)}
+                            >
+                              {group.primary.reconciled ? '取消对账' : '对账'}
                             </button>
                             <button
                               className="text-btn text-btn--danger"
@@ -769,6 +972,60 @@ export function TransactionsPage() {
             </div>
           ) : null}
 
+          <Field label="预算">
+            <Select
+              value={form.budget_id}
+              onChange={(e) => setForm({ ...form, budget_id: e.target.value })}
+            >
+              <option value="">不关联预算</option>
+              {budgets.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} · {b.currency}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="标签" hint="可多选">
+            <div className="tag-picker">
+              {tags.length === 0 ? <span className="cell-sub">暂无标签</span> : null}
+              {tags.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`tag-chip tag-chip--pick${form.tag_ids.includes(t.id) ? ' tag-chip--active' : ''}`}
+                  onClick={() => setForm({ ...form, tag_ids: toggleTag(form.tag_ids, t.id) })}
+                >
+                  #{t.name}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="mini-btn"
+                onClick={() => setNewTagOpen((v) => !v)}
+                title="新增标签"
+              >
+                {newTagOpen ? '取消' : '＋ 新标签'}
+              </button>
+            </div>
+          </Field>
+          {newTagOpen ? (
+            <div className="inline-create span-2">
+              <Input
+                value={newTagName}
+                onChange={(e) => setNewTagName(e.target.value)}
+                placeholder="新标签名称"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void createTagInline();
+                  }
+                }}
+              />
+              <Button type="button" variant="secondary" loading={tagBusy} onClick={createTagInline}>
+                添加并选择
+              </Button>
+            </div>
+          ) : null}
           <Field label="描述" className="span-2">
             <Input
               value={form.description}
@@ -784,14 +1041,30 @@ export function TransactionsPage() {
               placeholder="可选的补充信息"
             />
           </Field>
-          <label className="check span-2">
-            <input
-              type="checkbox"
-              checked={form.cleared}
-              onChange={(e) => setForm({ ...form, cleared: e.target.checked })}
-            />
-            <span>已清算 / 已对账</span>
-          </label>
+          <div className="check-row span-2">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={form.cleared}
+                onChange={(e) => setForm({ ...form, cleared: e.target.checked })}
+              />
+              <span>已清算</span>
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={form.reconciled}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    reconciled: e.target.checked,
+                    cleared: e.target.checked ? true : form.cleared,
+                  })
+                }
+              />
+              <span>已对账</span>
+            </label>
+          </div>
         </form>
       </Modal>
 
@@ -805,6 +1078,16 @@ export function TransactionsPage() {
             <>
               <Button variant="quiet" onClick={() => setDetail(null)}>
                 关闭
+              </Button>
+              <Button variant="secondary" onClick={() => openEdit(detail)}>
+                编辑交易
+              </Button>
+              <Button
+                variant="secondary"
+                loading={reconcilingId === detail.id}
+                onClick={() => toggleReconcile(detail)}
+              >
+                {detail.primary.reconciled ? '取消对账' : '标记已对账'}
               </Button>
               <Button
                 variant="danger"
@@ -846,8 +1129,30 @@ export function TransactionsPage() {
                 <dd>{categoryName(detail.primary.category_id)}</dd>
               </div>
               <div>
+                <dt>预算</dt>
+                <dd>{budgetName(detail.primary.budget_id)}</dd>
+              </div>
+              <div>
+                <dt>标签</dt>
+                <dd>
+                  {tagNames(detail.primary.tag_ids).length > 0
+                    ? tagNames(detail.primary.tag_ids).map((name) => (
+                        <span className="tag-chip" key={name}>
+                          #{name}
+                        </span>
+                      ))
+                    : '—'}
+                </dd>
+              </div>
+              <div>
                 <dt>状态</dt>
-                <dd>{detail.primary.cleared ? '已清算' : '未清算'}</dd>
+                <dd>
+                  {detail.primary.reconciled
+                    ? '已对账'
+                    : detail.primary.cleared
+                      ? '已清算'
+                      : '未清算'}
+                </dd>
               </div>
               <div>
                 <dt>备注</dt>
@@ -880,6 +1185,119 @@ export function TransactionsPage() {
             </div>
           </div>
         ) : null}
+      </Modal>
+
+      <Modal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        eyebrow="EDIT TRANSACTION"
+        title="编辑交易"
+        size="lg"
+        footer={
+          <>
+            <Button variant="quiet" type="button" onClick={() => setEditOpen(false)}>
+              取消
+            </Button>
+            <Button type="submit" form="tx-edit-form" loading={editBusy}>
+              保存修改
+            </Button>
+          </>
+        }
+      >
+        <form id="tx-edit-form" className="form-grid" onSubmit={submitEdit}>
+          {editError ? <Notice tone="error">{editError}</Notice> : null}
+          {editGroup ? (
+            <div className="span-2 edit-summary">
+              <strong>{formatMoney(editGroup.primary.amount.amount, editGroup.primary.amount.currency)}</strong>
+              <span className="cell-sub">
+                {accountName(flowAccounts(editGroup.primary).from)} →{' '}
+                {accountName(flowAccounts(editGroup.primary).to)} · {formatDate(editGroup.primary.date)}
+              </span>
+            </div>
+          ) : null}
+          <Field label="描述" className="span-2">
+            <Input
+              value={editForm.description}
+              onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+              placeholder="交易描述"
+            />
+          </Field>
+          <Field label="分类">
+            <Select
+              value={editForm.category_id}
+              onChange={(e) => setEditForm({ ...editForm, category_id: e.target.value })}
+            >
+              <option value="">未分类</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="预算">
+            <Select
+              value={editForm.budget_id}
+              onChange={(e) => setEditForm({ ...editForm, budget_id: e.target.value })}
+            >
+              <option value="">不关联预算</option>
+              {budgets.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} · {b.currency}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="标签" className="span-2" hint="可多选">
+            <div className="tag-picker">
+              {tags.length === 0 ? <span className="cell-sub">暂无标签</span> : null}
+              {tags.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`tag-chip tag-chip--pick${editForm.tag_ids.includes(t.id) ? ' tag-chip--active' : ''}`}
+                  onClick={() =>
+                    setEditForm({ ...editForm, tag_ids: toggleTag(editForm.tag_ids, t.id) })
+                  }
+                >
+                  #{t.name}
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field label="备注" className="span-2">
+            <TextArea
+              rows={2}
+              value={editForm.notes}
+              onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+              placeholder="可选的补充信息"
+            />
+          </Field>
+          <div className="check-row span-2">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={editForm.cleared}
+                onChange={(e) => setEditForm({ ...editForm, cleared: e.target.checked })}
+              />
+              <span>已清算</span>
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={editForm.reconciled}
+                onChange={(e) =>
+                  setEditForm({
+                    ...editForm,
+                    reconciled: e.target.checked,
+                    cleared: e.target.checked ? true : editForm.cleared,
+                  })
+                }
+              />
+              <span>已对账</span>
+            </label>
+          </div>
+        </form>
       </Modal>
 
       <Modal

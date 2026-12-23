@@ -231,7 +231,7 @@ export function RecurrencesPage() {
         index="06"
         eyebrow="RECURRENCES / 周期交易"
         title="周期交易"
-        description="管理房租、订阅与工资等固定收支，按日、周、月、年自动生成交易。"
+        description="管理房租、订阅与工资等固定收支，按日、周、月、年自动生成交易；后台会定期执行到期记录并发出通知。"
         actions={
           <>
             <Button variant="secondary" loading={dueBusy} onClick={() => void runDue()}>
@@ -260,7 +260,7 @@ export function RecurrencesPage() {
         ) : recurrences.length === 0 ? (
           <EmptyState
             title="还没有周期交易"
-            description="创建一条每月房租或订阅支出，系统会在到期时自动记账。"
+            description="创建一条每月房租或订阅支出，系统会在到期时自动记账并提醒你。"
             action={
               <Button onClick={openCreate}>
                 <span className="btn__plus">+</span> 新建周期

@@ -188,6 +188,7 @@ curl http://localhost:8080/api/v1/accounts
 | `MAIL_SECRET_KEY` | 空 | 邮箱密码与 OAuth 令牌加密密钥；留空使用本地密钥文件 |
 | `MAIL_KEY_FILE` | `data/mail.key` | 本地邮箱加密密钥文件（自动生成，权限 0600） |
 | `MAIL_SYNC_INTERVAL` | `15m` | 邮箱后台同步间隔；`0` 关闭自动同步 |
+| `RECURRENCE_SYNC_INTERVAL` | `15m` | 周期交易后台自动执行间隔；`0` 关闭自动执行 |
 | `GOOGLE_OAUTH_CLIENT_ID` | 空 | Gmail OAuth 客户端 ID |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | 空 | Gmail OAuth 客户端密钥 |
 | `MICROSOFT_OAUTH_CLIENT_ID` | 空 | Outlook/Microsoft OAuth 客户端 ID |

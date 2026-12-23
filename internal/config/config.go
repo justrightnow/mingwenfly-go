@@ -19,6 +19,7 @@ type Config struct {
 	MailKey                    string
 	MailKeyFile                string
 	MailSyncInterval           string
+	RecurrenceSyncInterval     string
 	GoogleOAuthClientID        string
 	GoogleOAuthClientSecret    string
 	MicrosoftOAuthClientID     string
@@ -43,6 +44,7 @@ func Load() Config {
 		MailKey:                    get("MAIL_SECRET_KEY", ""),
 		MailKeyFile:                get("MAIL_KEY_FILE", "data/mail.key"),
 		MailSyncInterval:           get("MAIL_SYNC_INTERVAL", "15m"),
+		RecurrenceSyncInterval:     get("RECURRENCE_SYNC_INTERVAL", "15m"),
 		GoogleOAuthClientID:        get("GOOGLE_OAUTH_CLIENT_ID", ""),
 		GoogleOAuthClientSecret:    get("GOOGLE_OAUTH_CLIENT_SECRET", ""),
 		MicrosoftOAuthClientID:     get("MICROSOFT_OAUTH_CLIENT_ID", ""),

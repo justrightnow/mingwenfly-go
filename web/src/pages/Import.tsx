@@ -26,6 +26,49 @@ const initialTypeDefaults: TypeDefaults = {
   deposit: { source_account: '', destination_account: '' },
 };
 
+const PRESETS_KEY = 'mingwenfly.import.presets.v1';
+
+interface ImportPreset {
+  id: string;
+  name: string;
+  headers: string[];
+  mapping: Record<string, string>;
+  defaults: Record<string, string>;
+  typeDefaults: TypeDefaults;
+  createdAt: string;
+}
+
+function headersKey(headers: string[]): string {
+  return headers.map((h) => h.trim().toLowerCase()).join('\u0000');
+}
+
+function loadPresets(): ImportPreset[] {
+  try {
+    const raw = localStorage.getItem(PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is ImportPreset =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as ImportPreset).id === 'string' &&
+        typeof (item as ImportPreset).name === 'string' &&
+        Array.isArray((item as ImportPreset).headers),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function persistPresets(presets: ImportPreset[]) {
+  try {
+    localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+  } catch {
+    // Presets are a convenience; ignore quota/private-mode failures.
+  }
+}
+
 function statusLabel(status: string): string {
   switch (status) {
     case 'ok':
@@ -99,6 +142,11 @@ export function ImportPage() {
   const [previewing, setPreviewing] = useState(false);
   const [committing, setCommitting] = useState(false);
 
+  const [presets, setPresets] = useState<ImportPreset[]>(loadPresets);
+  const [presetId, setPresetId] = useState('');
+  const [presetName, setPresetName] = useState('');
+  const [presetNotice, setPresetNotice] = useState('');
+
   const [detailOpen, setDetailOpen] = useState(false);
   const [detail, setDetail] = useState<ImportBatch | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -139,6 +187,7 @@ export function ImportPage() {
     nextMapping: Record<string, string> | undefined,
     nextDefaults: Record<string, string>,
     nextTypeDefaults: TypeDefaults,
+    autoApplyPreset = true,
   ) {
     const seq = ++previewSeq.current;
     setPreviewing(true);
@@ -151,8 +200,21 @@ export function ImportPage() {
       });
       if (seq !== previewSeq.current) return;
       setPreview(result);
-      setMapping(completeMapping(result.fields, result.mapping));
+      const completed = completeMapping(result.fields, result.mapping);
+      setMapping(completed);
       setSkipRows(new Set());
+      if (autoApplyPreset && nextMapping === undefined) {
+        const match = presets.find((p) => headersKey(p.headers) === headersKey(result.headers));
+        if (match) {
+          const mapped = completeMapping(result.fields, match.mapping);
+          setPresetId(match.id);
+          setPresetName(match.name);
+          setDefaults(match.defaults);
+          setTypeDefaults(match.typeDefaults);
+          setPresetNotice(`已按表头自动套用预设「${match.name}」`);
+          void runPreview(nextFile, mapped, match.defaults, match.typeDefaults, false);
+        }
+      }
     } catch (err) {
       if (seq !== previewSeq.current) return;
       setError(errorMessage(err));
@@ -168,6 +230,9 @@ export function ImportPage() {
     setNotice('');
     setPreview(null);
     setSkipRows(new Set());
+    setPresetId('');
+    setPresetName('');
+    setPresetNotice('');
     if (next) {
       void runPreview(next, undefined, defaults, typeDefaults);
     }
@@ -192,6 +257,58 @@ export function ImportPage() {
     };
     setTypeDefaults(next);
     if (file) void runPreview(file, mapping, defaults, next);
+  }
+
+  function applyPreset(id: string) {
+    setPresetId(id);
+    const preset = presets.find((p) => p.id === id);
+    if (!preset) {
+      setPresetNotice('');
+      return;
+    }
+    setPresetName(preset.name);
+    setDefaults(preset.defaults);
+    setTypeDefaults(preset.typeDefaults);
+    setPresetNotice(`已应用预设「${preset.name}」`);
+    if (preview && file) {
+      const mapped = completeMapping(preview.fields, preset.mapping);
+      setMapping(mapped);
+      void runPreview(file, mapped, preset.defaults, preset.typeDefaults, false);
+    }
+  }
+
+  function savePreset() {
+    if (!preview) return;
+    const name = presetName.trim() || file?.name || '未命名预设';
+    const preset: ImportPreset = {
+      id:
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `preset-${Date.now()}`,
+      name,
+      headers: preview.headers,
+      mapping: { ...mapping },
+      defaults: { ...defaults },
+      typeDefaults: JSON.parse(JSON.stringify(typeDefaults)) as TypeDefaults,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [...presets.filter((p) => p.id !== presetId && p.name !== name), preset];
+    setPresets(next);
+    persistPresets(next);
+    setPresetId(preset.id);
+    setPresetName(name);
+    setPresetNotice(`已保存预设「${name}」`);
+  }
+
+  function deletePreset() {
+    if (!presetId) return;
+    const target = presets.find((p) => p.id === presetId);
+    const next = presets.filter((p) => p.id !== presetId);
+    setPresets(next);
+    persistPresets(next);
+    setPresetId('');
+    setPresetName('');
+    setPresetNotice(target ? `已删除预设「${target.name}」` : '已删除预设');
   }
 
   function toggleSkip(rowNumber: number) {
@@ -326,6 +443,51 @@ export function ImportPage() {
                 尚未映射必填字段：{preview.missing_fields?.join('、')}。请在下方列映射或默认账户中补齐。
               </Notice>
             ) : null}
+
+            <div className="preset-bar">
+              <div className="preset-bar__head">
+                <span className="field__label">映射预设</span>
+                {presetNotice ? <span className="cell-sub">{presetNotice}</span> : null}
+              </div>
+              <div className="preset-bar__row">
+                <Select
+                  value={presetId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    if (id) applyPreset(id);
+                    else {
+                      setPresetId('');
+                      setPresetName('');
+                      setPresetNotice('');
+                    }
+                  }}
+                  aria-label="选择导入映射预设"
+                >
+                  <option value="">选择已保存预设…</option>
+                  {presets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </Select>
+                <Input
+                  value={presetName}
+                  onChange={(e) => setPresetName(e.target.value)}
+                  placeholder="预设名称，如：支付宝账单"
+                />
+                <Button type="button" variant="secondary" onClick={savePreset}>
+                  保存当前映射
+                </Button>
+                {presetId ? (
+                  <Button type="button" variant="quiet" onClick={deletePreset}>
+                    删除预设
+                  </Button>
+                ) : null}
+              </div>
+              <p className="small" style={{ color: 'var(--muted)', margin: 0 }}>
+                预设保存在本机浏览器；下次选择相同表头的文件会自动套用列映射与默认账户。
+              </p>
+            </div>
 
             <div>
               <h3 style={{ fontSize: 15, marginBottom: 10 }}>列映射</h3>

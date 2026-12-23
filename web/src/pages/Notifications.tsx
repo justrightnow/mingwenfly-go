@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type Notification } from '../api';
+import { api, notifyNotificationsChanged, type Notification } from '../api';
 import { errorMessage, formatDateTime } from '../format';
 import { Button, EmptyState, LoadingRows, Notice, PageHeader } from '../components/ui';
 
@@ -39,6 +39,7 @@ export function NotificationsPage() {
     setError('');
     try {
       await api.readNotification(item.id);
+      notifyNotificationsChanged();
       if (unreadOnly) {
         setNotifications((prev) => prev.filter((n) => n.id !== item.id));
       } else {
@@ -56,6 +57,7 @@ export function NotificationsPage() {
     setError('');
     try {
       await api.readAllNotifications();
+      notifyNotificationsChanged();
       if (unreadOnly) {
         setNotifications([]);
       } else {
@@ -74,6 +76,7 @@ export function NotificationsPage() {
     setError('');
     try {
       await api.deleteNotification(item.id);
+      notifyNotificationsChanged();
       setNotifications((prev) => prev.filter((n) => n.id !== item.id));
       setNotice('通知已删除');
     } catch (err) {

@@ -1,5 +1,17 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, ApiError, type Rule, type RuleAction, type RuleTrigger } from '../api';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  api,
+  ApiError,
+  type Account,
+  type BudgetUsage,
+  type Category,
+  type Rule,
+  type RuleAction,
+  type RuleChange,
+  type RuleRunResult,
+  type RuleTrigger,
+  type Tag,
+} from '../api';
 import { errorMessage } from '../format';
 import { Button, EmptyState, Field, Input, LoadingRows, Modal, Notice, PageHeader, Select } from '../components/ui';
 
@@ -90,6 +102,14 @@ const operatorLabels: Record<string, string> = {
   is_not_empty: '不为空',
 };
 
+const txTypeOptions = [
+  { value: 'withdrawal', label: '支出' },
+  { value: 'deposit', label: '收入' },
+  { value: 'transfer', label: '转账' },
+  { value: 'opening_balance', label: '期初余额' },
+  { value: 'reconciliation', label: '对账' },
+];
+
 interface RuleForm {
   name: string;
   priority: number;
@@ -99,6 +119,58 @@ interface RuleForm {
   triggers: RuleTrigger[];
   actions: RuleAction[];
 }
+
+interface RuleTemplate {
+  id: string;
+  title: string;
+  description: string;
+  triggers: RuleTrigger[];
+  actions: RuleAction[];
+}
+
+const RULE_TEMPLATES: RuleTemplate[] = [
+  {
+    id: 'supermarket',
+    title: '超市消费归类',
+    description: '描述包含「超市」时自动归入「购物」分类。',
+    triggers: [{ field: 'description', operator: 'contains', value: '超市' }],
+    actions: [{ field: 'category_id', value: '购物' }],
+  },
+  {
+    id: 'coffee',
+    title: '咖啡奶茶归类',
+    description: '描述包含「咖啡」时自动归入「餐饮」分类。',
+    triggers: [{ field: 'description', operator: 'contains', value: '咖啡' }],
+    actions: [{ field: 'category_id', value: '餐饮' }],
+  },
+  {
+    id: 'salary',
+    title: '工资收入归类',
+    description: '描述包含「工资」时自动归入「工资」分类。',
+    triggers: [{ field: 'description', operator: 'contains', value: '工资' }],
+    actions: [{ field: 'category_id', value: '工资' }],
+  },
+  {
+    id: 'rent',
+    title: '房租归类与预算',
+    description: '描述包含「房租」时归入「住房」分类并关联住房预算。',
+    triggers: [{ field: 'description', operator: 'contains', value: '房租' }],
+    actions: [
+      { field: 'category_id', value: '住房' },
+      { field: 'budget_id', value: '住房' },
+    ],
+  },
+  {
+    id: 'subscription',
+    title: '订阅自动对账',
+    description: '描述包含「订阅」时标记为已对账，并添加「订阅」标签。',
+    triggers: [{ field: 'description', operator: 'contains', value: '订阅' }],
+    actions: [
+      { field: 'reconciled', value: 'true' },
+      { field: 'add_tag', value: '订阅' },
+    ],
+  },
+];
 
 function emptyForm(): RuleForm {
   return {
@@ -135,8 +207,112 @@ function actionText(action: RuleAction): string {
   return `${field} = ${action.value}`;
 }
 
+function RuleValueControl({
+  field,
+  value,
+  disabled,
+  placeholder,
+  categories,
+  budgets,
+  tags,
+  accounts,
+  onChange,
+}: {
+  field: string;
+  value: string;
+  disabled?: boolean;
+  placeholder?: string;
+  categories: Category[];
+  budgets: BudgetUsage[];
+  tags: Tag[];
+  accounts: Account[];
+  onChange: (value: string) => void;
+}) {
+  if (field === 'category_id') {
+    return (
+      <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+        <option value="">选择分类</option>
+        {categories.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </Select>
+    );
+  }
+  if (field === 'budget_id') {
+    return (
+      <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+        <option value="">选择预算</option>
+        {budgets.map((b) => (
+          <option key={b.id} value={b.id}>
+            {b.name}
+          </option>
+        ))}
+      </Select>
+    );
+  }
+  if (field === 'tag_id' || field === 'add_tag' || field === 'remove_tag' || field === 'tag_ids') {
+    return (
+      <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+        <option value="">选择标签</option>
+        {tags.map((t) => (
+          <option key={t.id} value={t.id}>
+            #{t.name}
+          </option>
+        ))}
+      </Select>
+    );
+  }
+  if (field === 'source_id' || field === 'target_id') {
+    return (
+      <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+        <option value="">选择账户</option>
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name}
+          </option>
+        ))}
+      </Select>
+    );
+  }
+  if (field === 'type') {
+    return (
+      <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+        <option value="">选择类型</option>
+        {txTypeOptions.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+    );
+  }
+  if (field === 'cleared' || field === 'reconciled') {
+    return (
+      <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+        <option value="">选择布尔值</option>
+        <option value="true">true / 是</option>
+        <option value="false">false / 否</option>
+      </Select>
+    );
+  }
+  return (
+    <Input
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+    />
+  );
+}
+
 export function RulesPage() {
   const [rules, setRules] = useState<Rule[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [budgets, setBudgets] = useState<BudgetUsage[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -151,12 +327,26 @@ export function RulesPage() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [runningId, setRunningId] = useState('');
+  const [dryRunning, setDryRunning] = useState('');
+  const [preview, setPreview] = useState<{ result: RuleRunResult; rule: Rule | null } | null>(null);
+  const [applyBusy, setApplyBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      setRules(await api.rules());
+      const [ruleList, cats, budgetList, tagList, acc] = await Promise.all([
+        api.rules(),
+        api.categories(),
+        api.budgets(),
+        api.tags(),
+        api.accounts(),
+      ]);
+      setRules(ruleList);
+      setCategories(cats);
+      setBudgets(budgetList);
+      setTags(tagList);
+      setAccounts(acc);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -168,9 +358,40 @@ export function RulesPage() {
     void load();
   }, [load]);
 
+  const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
+  const budgetMap = useMemo(() => new Map(budgets.map((b) => [b.id, b.name])), [budgets]);
+  const tagMap = useMemo(() => new Map(tags.map((t) => [t.id, t.name])), [tags]);
+
   function openCreate() {
     setEditing(null);
     setForm(emptyForm());
+    setFormError('');
+    setFormOpen(true);
+  }
+
+  function resolveTemplateValue(field: string, raw: string): string {
+    if (field === 'category_id') return categories.find((c) => c.name === raw)?.id ?? '';
+    if (field === 'budget_id') return budgets.find((b) => b.name === raw)?.id ?? '';
+    if (field === 'tag_id' || field === 'add_tag' || field === 'remove_tag') {
+      return tags.find((t) => t.name === raw)?.id ?? '';
+    }
+    return raw;
+  }
+
+  function applyTemplate(template: RuleTemplate) {
+    setEditing(null);
+    setForm({
+      name: template.title,
+      priority: 100,
+      enabled: true,
+      any_trigger: false,
+      stop_processing: false,
+      triggers: template.triggers.map((t) => ({ ...t })),
+      actions: template.actions.map((a) => ({
+        ...a,
+        value: resolveTemplateValue(a.field, a.value),
+      })),
+    });
     setFormError('');
     setFormOpen(true);
   }
@@ -221,6 +442,13 @@ export function RulesPage() {
       setFormError('至少需要一个动作');
       return;
     }
+    const blankAction = form.actions.find(
+      (action) => action.field !== 'stop_processing' && !action.value.trim(),
+    );
+    if (blankAction) {
+      setFormError(`动作「${fieldLabels[blankAction.field] ?? blankAction.field}」还需要选择一个值`);
+      return;
+    }
     const payload = {
       name: form.name.trim(),
       enabled: form.enabled,
@@ -262,6 +490,39 @@ export function RulesPage() {
     }
   }
 
+  async function dryRun(rule: Rule | null) {
+    setDryRunning(rule?.id ?? '__all__');
+    setError('');
+    try {
+      const result = await api.runRules(rule?.id, true);
+      setPreview({ result, rule });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setDryRunning('');
+    }
+  }
+
+  async function applyPreview() {
+    if (!preview) return;
+    setApplyBusy(true);
+    setError('');
+    try {
+      const result = await api.runRules(preview.rule?.id);
+      setNotice(
+        preview.rule
+          ? `规则「${preview.rule.name}」已执行：匹配 ${result.matched_groups} 组，更新 ${result.updated_lines} 行`
+          : `全部规则已执行：匹配 ${result.matched_groups} 组，更新 ${result.updated_lines} 行`,
+      );
+      setPreview(null);
+      await load();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setApplyBusy(false);
+    }
+  }
+
   async function confirmDelete() {
     if (!deleting) return;
     setDeleteBusy(true);
@@ -278,6 +539,20 @@ export function RulesPage() {
     }
   }
 
+  function describeChange(change: RuleChange): string[] {
+    const parts: string[] = [];
+    if (change.before_description !== change.after_description) {
+      parts.push(`描述：${change.before_description || '（空）'} → ${change.after_description || '（空）'}`);
+    }
+    if (change.category_id) parts.push(`分类：${categoryMap.get(change.category_id) ?? change.category_id}`);
+    if (change.budget_id) parts.push(`预算：${budgetMap.get(change.budget_id) ?? change.budget_id}`);
+    if (change.tag_ids && change.tag_ids.length > 0) {
+      parts.push(`标签：${change.tag_ids.map((id) => `#${tagMap.get(id) ?? id}`).join(' ')}`);
+    }
+    if (change.cleared) parts.push('已清算');
+    return parts;
+  }
+
   return (
     <div className="page">
       <PageHeader
@@ -286,9 +561,18 @@ export function RulesPage() {
         title="规则引擎"
         description="用条件与动作自动整理交易：匹配描述、金额或账户后自动设置分类、预算、标签与对账状态。"
         actions={
-          <Button onClick={openCreate}>
-            <span className="btn__plus">+</span> 新建规则
-          </Button>
+          <>
+            <Button
+              variant="secondary"
+              loading={dryRunning === '__all__'}
+              onClick={() => void dryRun(null)}
+            >
+              试运行全部
+            </Button>
+            <Button onClick={openCreate}>
+              <span className="btn__plus">+</span> 新建规则
+            </Button>
+          </>
         }
       />
 
@@ -302,13 +586,33 @@ export function RulesPage() {
       ) : null}
       {error ? <Notice tone="error">{error}</Notice> : null}
 
+      <section className="template-strip reveal" style={{ animationDelay: '60ms' }}>
+        <div className="template-strip__head">
+          <span className="eyebrow">TEMPLATES / 快速模板</span>
+          <span className="cell-sub">点击模板预填规则，再按自己的分类与标签调整</span>
+        </div>
+        <div className="template-grid">
+          {RULE_TEMPLATES.map((template) => (
+            <button
+              type="button"
+              key={template.id}
+              className="template-card"
+              onClick={() => applyTemplate(template)}
+            >
+              <strong>{template.title}</strong>
+              <span>{template.description}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
       <section className="sheet reveal" style={{ animationDelay: '100ms' }}>
         {loading ? (
           <LoadingRows rows={5} />
         ) : rules.length === 0 ? (
           <EmptyState
             title="还没有规则"
-            description="例如：描述包含「超市」时自动归类为餐饮分类。"
+            description="例如：描述包含「超市」时自动归类为餐饮分类。可以从上方模板开始，或直接新建规则。"
             action={
               <Button onClick={openCreate}>
                 <span className="btn__plus">+</span> 新建规则
@@ -367,6 +671,13 @@ export function RulesPage() {
                       </td>
                       <td className="actions-col">
                         <div className="row-actions">
+                          <button
+                            className="text-btn"
+                            disabled={dryRunning === rule.id}
+                            onClick={() => void dryRun(rule)}
+                          >
+                            {dryRunning === rule.id ? '试运行…' : '试运行'}
+                          </button>
                           <button
                             className="text-btn"
                             disabled={runningId === rule.id}
@@ -476,7 +787,10 @@ export function RulesPage() {
             </div>
             {form.triggers.map((trigger, index) => (
               <div className="rule-row" key={index}>
-                <Select value={trigger.field} onChange={(e) => updateTrigger(index, { field: e.target.value })}>
+                <Select
+                  value={trigger.field}
+                  onChange={(e) => updateTrigger(index, { field: e.target.value, value: '' })}
+                >
                   {FIELDS.map((field) => (
                     <option key={field} value={field}>
                       {fieldLabels[field] ?? field}
@@ -490,11 +804,16 @@ export function RulesPage() {
                     </option>
                   ))}
                 </Select>
-                <Input
+                <RuleValueControl
+                  field={trigger.field}
                   value={trigger.value}
                   disabled={trigger.operator === 'is_empty' || trigger.operator === 'is_not_empty'}
-                  onChange={(e) => updateTrigger(index, { value: e.target.value })}
                   placeholder="比较值"
+                  categories={categories}
+                  budgets={budgets}
+                  tags={tags}
+                  accounts={accounts}
+                  onChange={(value) => updateTrigger(index, { value })}
                 />
                 <button
                   type="button"
@@ -528,18 +847,26 @@ export function RulesPage() {
             </div>
             {form.actions.map((action, index) => (
               <div className="rule-row rule-row--action" key={index}>
-                <Select value={action.field} onChange={(e) => updateAction(index, { field: e.target.value })}>
+                <Select
+                  value={action.field}
+                  onChange={(e) => updateAction(index, { field: e.target.value, value: '' })}
+                >
                   {ACTION_FIELDS.map((field) => (
                     <option key={field} value={field}>
                       {fieldLabels[field] ?? field}
                     </option>
                   ))}
                 </Select>
-                <Input
+                <RuleValueControl
+                  field={action.field}
                   value={action.value}
                   disabled={action.field === 'stop_processing'}
-                  onChange={(e) => updateAction(index, { value: e.target.value })}
                   placeholder={action.field === 'cleared' || action.field === 'reconciled' ? 'true / false' : '动作值'}
+                  categories={categories}
+                  budgets={budgets}
+                  tags={tags}
+                  accounts={accounts}
+                  onChange={(value) => updateAction(index, { value })}
                 />
                 <button
                   type="button"
@@ -555,6 +882,71 @@ export function RulesPage() {
             ))}
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(preview)}
+        onClose={() => setPreview(null)}
+        eyebrow="DRY RUN / 试运行预览"
+        title={preview?.rule ? `试运行 · ${preview.rule.name}` : '试运行全部规则'}
+        size="lg"
+        footer={
+          <>
+            <Button variant="quiet" type="button" onClick={() => setPreview(null)}>
+              关闭
+            </Button>
+            {preview && preview.result.matched_groups > 0 ? (
+              <Button loading={applyBusy} onClick={() => void applyPreview()}>
+                {preview.rule ? '正式执行' : '执行全部'}
+              </Button>
+            ) : null}
+          </>
+        }
+      >
+        {preview ? (
+          <div className="dryrun">
+            <div className="dryrun__stats">
+              <div>
+                <span className="eyebrow">MATCHED</span>
+                <strong>{preview.result.matched_groups}</strong>
+                <small>匹配交易组</small>
+              </div>
+              <div>
+                <span className="eyebrow">WILL UPDATE</span>
+                <strong>{preview.result.updated_groups}</strong>
+                <small>预计修改交易组</small>
+              </div>
+              <div>
+                <span className="eyebrow">JOURNAL LINES</span>
+                <strong>{preview.result.updated_lines}</strong>
+                <small>预计修改分录行</small>
+              </div>
+            </div>
+            {preview.result.matched_groups === 0 ? (
+              <p className="cat-panel__empty">没有交易匹配这些条件，未产生任何修改。</p>
+            ) : (
+              <div className="dryrun__changes">
+                {(preview.result.changes ?? []).map((change) => {
+                  const parts = describeChange(change);
+                  return (
+                    <div className="dryrun__change" key={change.group_id}>
+                      <span className="mono small">{change.group_id.slice(0, 8)}</span>
+                      <div className="dryrun__change-body">
+                        <strong>{change.after_description || change.before_description || '（无描述）'}</strong>
+                        {parts.length > 0 ? (
+                          <span>{parts.join(' · ')}</span>
+                        ) : (
+                          <span className="cell-sub">无可见字段变化</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <p className="cell-sub">试运行不会写入数据库；确认预览后再点击“正式执行”。</p>
+          </div>
+        ) : null}
       </Modal>
 
       <Modal

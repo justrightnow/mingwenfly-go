@@ -93,6 +93,34 @@ func sameRecurrence(a, b domain.Recurrence) bool {
 		a.RepeatUntil.Equal(b.RepeatUntil) && a.RemainingRepetitions == b.RemainingRepetitions
 }
 
+// OwnedRecurrence pairs a recurrence with its owner for background runners.
+type OwnedRecurrence struct {
+	OwnerID    string
+	Recurrence domain.Recurrence
+}
+
+// ListAllRecurrences returns recurrences across all owners for background
+// execution. Callers must scope each execution with store.WithOwner.
+func (s *Store) ListAllRecurrences(ctx context.Context) ([]OwnedRecurrence, error) {
+	rows, err := s.query(ctx, `SELECT owner_id, `+recurrenceColumns+` FROM recurrences ORDER BY next_date`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]OwnedRecurrence, 0)
+	for rows.Next() {
+		var ownerID string
+		r, err := s.scanRecurrence(func(dest ...any) error {
+			return rows.Scan(append([]any{&ownerID}, dest...)...)
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, OwnedRecurrence{OwnerID: ownerID, Recurrence: r})
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ListRecurrences(ctx context.Context) ([]domain.Recurrence, error) {
 	rows, err := s.query(ctx, `SELECT `+recurrenceColumns+` FROM recurrences WHERE owner_id=? ORDER BY next_date`, s.owner(ctx))
 	if err != nil {

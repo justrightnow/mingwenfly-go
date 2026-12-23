@@ -75,6 +75,11 @@ func main() {
 	} else if parseErr != nil {
 		log.Printf("mail sync disabled: invalid MAIL_SYNC_INTERVAL %q: %v", cfg.MailSyncInterval, parseErr)
 	}
+	if interval, parseErr := time.ParseDuration(cfg.RecurrenceSyncInterval); parseErr == nil && interval > 0 {
+		apiServer.StartRecurrenceRunner(appCtx, interval)
+	} else if parseErr != nil {
+		log.Printf("recurrence runner disabled: invalid RECURRENCE_SYNC_INTERVAL %q: %v", cfg.RecurrenceSyncInterval, parseErr)
+	}
 
 	root := http.NewServeMux()
 	root.Handle("/healthz", apiServer.Router())

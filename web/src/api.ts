@@ -275,6 +275,11 @@ export interface Category {
   name: string;
 }
 
+export interface Tag {
+  id: string;
+  name: string;
+}
+
 export interface Summary {
   account_count: number;
   transaction_count: number;
@@ -284,6 +289,8 @@ export interface Summary {
   net: string;
   net_worth: string;
   display_currency?: string;
+  date_from?: string;
+  date_to?: string;
 }
 
 export type MonthlyReport = Record<string, { income: string; expense: string; net: string }>;
@@ -291,6 +298,55 @@ export type MonthlyReport = Record<string, { income: string; expense: string; ne
 export interface CategoryReport {
   income_by_category: Record<string, string>;
   expense_by_category: Record<string, string>;
+}
+
+export interface ReportRange {
+  date_from?: string;
+  date_to?: string;
+}
+
+export interface AccountReportRow {
+  account_id: string;
+  name: string;
+  type: string;
+  currency: string;
+  balance: string;
+  inflow: string;
+  outflow: string;
+  net_change: string;
+}
+
+export interface AccountReport {
+  accounts: AccountReportRow[];
+  date_from?: string;
+  date_to?: string;
+}
+
+export interface TagReport {
+  income_by_tag: Record<string, string>;
+  expense_by_tag: Record<string, string>;
+  tag_names: Record<string, string>;
+  date_from?: string;
+  date_to?: string;
+}
+
+export interface BudgetReport {
+  budgets: BudgetUsage[];
+  date_from?: string;
+  date_to?: string;
+}
+
+export interface NetWorthPoint {
+  date: string;
+  net_worth: string;
+}
+
+export interface NetWorthReport {
+  current_net_worth: string;
+  interval: string;
+  points: NetWorthPoint[];
+  date_from?: string;
+  date_to?: string;
 }
 
 export interface Budget {
@@ -378,6 +434,24 @@ export interface RuleInput {
   actions: RuleAction[];
 }
 
+export interface RuleChange {
+  group_id: string;
+  before_description: string;
+  after_description: string;
+  category_id?: string;
+  budget_id?: string;
+  tag_ids?: string[];
+  cleared: boolean;
+}
+
+export interface RuleRunResult {
+  dry_run: boolean;
+  matched_groups: number;
+  updated_groups: number;
+  updated_lines: number;
+  changes?: RuleChange[];
+}
+
 export interface Recurrence {
   id: string;
   name: string;
@@ -463,6 +537,8 @@ export interface TransactionFilters {
   account_id?: string;
   type?: string;
   category_id?: string;
+  tag_id?: string;
+  budget_id?: string;
   date_from?: string;
   date_to?: string;
   limit?: number;
@@ -477,9 +553,22 @@ export interface TransactionInput {
   description?: string;
   date?: string;
   category_id?: string;
+  budget_id?: string;
+  tag_ids?: string[];
   notes?: string;
   cleared?: boolean;
+  reconciled?: boolean;
   external_id?: string;
+}
+
+export interface TransactionUpdateInput {
+  description?: string;
+  category_id?: string;
+  budget_id?: string;
+  notes?: string;
+  cleared?: boolean;
+  reconciled?: boolean;
+  tag_ids?: string[];
 }
 
 export class ApiError extends Error {
@@ -504,6 +593,12 @@ export function setToken(token: string | null) {
   } else {
     localStorage.removeItem(TOKEN_KEY);
   }
+}
+
+export const NOTIFICATIONS_CHANGED_EVENT = 'mingwenfly:notifications-changed';
+
+export function notifyNotificationsChanged() {
+  window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
 }
 
 function buildQuery(params: Record<string, string | number | undefined>): string {
@@ -596,6 +691,10 @@ export const api = {
     });
     return Array.isArray(data) ? data : [];
   },
+  updateTransaction: (id: string, input: TransactionUpdateInput) =>
+    request<Transaction>(`/transactions/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+  reconcileTransaction: (id: string, input: { reconciled?: boolean; cleared?: boolean } = {}) =>
+    request<Transaction>(`/transactions/${id}/reconcile`, { method: 'POST', body: JSON.stringify(input) }),
   deleteTransaction: (id: string) => request<void>(`/transactions/${id}`, { method: 'DELETE' }),
   restoreTransaction: (id: string) => request<void>(`/transactions/${id}/restore`, { method: 'POST' }),
 
@@ -651,6 +750,9 @@ export const api = {
   categories: () => list<Category>('/categories'),
   createCategory: (name: string) =>
     request<Category>('/categories', { method: 'POST', body: JSON.stringify({ name }) }),
+  tags: () => list<Tag>('/tags'),
+  createTag: (name: string) =>
+    request<Tag>('/tags', { method: 'POST', body: JSON.stringify({ name }) }),
 
   budgets: () => list<BudgetUsage>('/budgets'),
   availableBudgets: (currency?: string) =>
@@ -667,10 +769,13 @@ export const api = {
   updateRule: (id: string, input: RuleInput) =>
     request<Rule>(`/rules/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
   deleteRule: (id: string) => request<void>(`/rules/${id}`, { method: 'DELETE' }),
-  runRules: (ruleId?: string) =>
-    request<{ matched_groups: number; updated_groups: number; updated_lines: number }>('/rules/run', {
+  runRules: (ruleId?: string, dryRun = false) =>
+    request<RuleRunResult>('/rules/run', {
       method: 'POST',
-      body: JSON.stringify(ruleId ? { rule_id: ruleId } : {}),
+      body: JSON.stringify({
+        ...(ruleId ? { rule_id: ruleId } : {}),
+        ...(dryRun ? { dry_run: true } : {}),
+      }),
     }),
 
   recurrences: () => list<Recurrence>('/recurrences'),
@@ -709,8 +814,18 @@ export const api = {
   readAllNotifications: () => request<void>('/notifications/read-all', { method: 'POST' }),
   deleteNotification: (id: string) => request<void>(`/notifications/${id}`, { method: 'DELETE' }),
 
-  summary: (currency?: string) =>
-    request<Summary>(`/reports/summary${buildQuery({ currency })}`),
-  categoryReport: () => request<CategoryReport>('/reports/categories'),
-  monthlyReport: () => request<MonthlyReport>('/reports/monthly'),
+  summary: (currency?: string, range: ReportRange = {}) =>
+    request<Summary>(`/reports/summary${buildQuery({ currency, ...range })}`),
+  categoryReport: (range: ReportRange = {}) =>
+    request<CategoryReport>(`/reports/categories${buildQuery({ ...range })}`),
+  monthlyReport: (range: ReportRange = {}) =>
+    request<MonthlyReport>(`/reports/monthly${buildQuery({ ...range })}`),
+  accountReport: (range: ReportRange = {}) =>
+    request<AccountReport>(`/reports/accounts${buildQuery({ ...range })}`),
+  tagReport: (range: ReportRange = {}) =>
+    request<TagReport>(`/reports/tags${buildQuery({ ...range })}`),
+  budgetReport: (range: ReportRange = {}) =>
+    request<BudgetReport>(`/reports/budgets${buildQuery({ ...range })}`),
+  netWorthReport: (range: ReportRange & { interval?: string } = {}) =>
+    request<NetWorthReport>(`/reports/net-worth${buildQuery({ ...range })}`),
 };
