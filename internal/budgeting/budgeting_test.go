@@ -16,7 +16,7 @@ func TestAdvancePeriodAndComputeUsage(t *testing.T) {
 		t.Fatalf("period = %s .. %s", start, nextEnd)
 	}
 
-	budget := domain.BudgetLimit{ID: "b1", Amount: "100.00", Currency: "CNY"}
+	budget := domain.Budget{ID: "b1", Amount: "100.00", Currency: "CNY"}
 	tx := domain.Transaction{
 		GroupID: "g1", PairID: "p1", Type: domain.TxWithdrawal, BudgetID: "b1",
 		Amount: domain.Money{Amount: decimal.RequireFromString("25"), Currency: "CNY"},

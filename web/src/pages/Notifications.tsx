@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, notifyNotificationsChanged, type Notification } from '../api';
 import { errorMessage, formatDateTime } from '../format';
 import { Button, EmptyState, LoadingRows, Notice, PageHeader } from '../components/ui';
+import { usePageStatus } from '../features/usePageStatus';
 
 const typeLabels: Record<string, string> = {
   info: '信息',
@@ -12,8 +13,7 @@ const typeLabels: Record<string, string> = {
 export function NotificationsPage() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const { error, setError, notice, setNotice } = usePageStatus();
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [readAllBusy, setReadAllBusy] = useState(false);

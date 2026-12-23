@@ -9,164 +9,23 @@ import {
   type MailMessage,
   type MailOAuthProvider,
   type MailOAuthProviders,
-  type TransactionType,
 } from '../api';
-import { errorMessage, formatDateTime, transactionTypeLabels } from '../format';
+import { errorMessage, formatDateTime } from '../format';
 import {
   Button,
   EmptyState,
-  Field,
-  Input,
   LoadingRows,
-  Modal,
   Notice,
   PageHeader,
   Select,
 } from '../components/ui';
-
-interface AccountForm {
-  name: string;
-  email: string;
-  imap_host: string;
-  imap_port: string;
-  imap_tls: boolean;
-  username: string;
-  password: string;
-  folders: string;
-  since_days: string;
-  enabled: boolean;
-  auto_import: boolean;
-  withdrawal_source: string;
-  withdrawal_destination: string;
-  deposit_source: string;
-  deposit_destination: string;
-  currency: string;
-  ignore_source_account: boolean;
-  ignore_destination_account: boolean;
-}
-
-const emptyForm: AccountForm = {
-  name: '',
-  email: '',
-  imap_host: '',
-  imap_port: '993',
-  imap_tls: true,
-  username: '',
-  password: '',
-  folders: 'INBOX',
-  since_days: '30',
-  enabled: true,
-  auto_import: false,
-  withdrawal_source: '',
-  withdrawal_destination: '',
-  deposit_source: '',
-  deposit_destination: '',
-  currency: 'CNY',
-  ignore_source_account: false,
-  ignore_destination_account: false,
-};
-
-function mailProviderLabel(provider?: string): string {
-  switch (provider) {
-    case 'gmail':
-      return 'Gmail';
-    case 'outlook':
-      return 'Outlook';
-    default:
-      return '密码';
-  }
-}
-
-function oauthProviderName(provider: string | null | undefined): string {
-  if (provider === 'gmail') return 'Gmail';
-  if (provider === 'outlook') return 'Outlook';
-  return '邮箱';
-}
-
-function isOAuthAccount(account: MailAccount | null): boolean {
-  return Boolean(account && (account.provider === 'gmail' || account.provider === 'outlook' || account.has_oauth));
-}
-
-function isOAuthConnected(account: MailAccount | null): boolean {
-  return Boolean(account && account.has_oauth);
-}
-
-function attachmentStatusLabel(status: string): string {
-  switch (status) {
-    case 'staged':
-      return '待确认';
-    case 'imported':
-      return '已导入';
-    case 'error':
-      return '错误';
-    default:
-      return status;
-  }
-}
-
-function attachmentStatusBadge(status: string): string {
-  switch (status) {
-    case 'imported':
-      return 'badge badge--tx-deposit';
-    case 'error':
-      return 'badge badge--tx-withdrawal';
-    default:
-      return 'badge badge--tx-opening_balance';
-  }
-}
-
-function previewStatusLabel(status: string): string {
-  switch (status) {
-    case 'ok':
-      return '可导入';
-    case 'error':
-      return '错误';
-    case 'duplicate':
-      return '重复';
-    case 'suspected_duplicate':
-      return '疑似重复';
-    case 'skip':
-      return '跳过';
-    default:
-      return status;
-  }
-}
-
-function previewStatusBadge(status: string): string {
-  switch (status) {
-    case 'ok':
-      return 'badge badge--tx-deposit';
-    case 'error':
-      return 'badge badge--tx-withdrawal';
-    case 'duplicate':
-      return 'badge badge--tx-transfer';
-    case 'suspected_duplicate':
-      return 'badge badge--tx-opening_balance';
-    default:
-      return 'badge';
-  }
-}
-
-function splitFolders(raw: string): string[] {
-  const folders = raw
-    .split(/[,，\n]/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-  return folders.length > 0 ? folders : ['INBOX'];
-}
-
-function buildTypeDefaults(form: AccountForm): Record<string, Record<string, string>> {
-  const out: Record<string, Record<string, string>> = {};
-  const add = (type: string, source: string, destination: string) => {
-    const item: Record<string, string> = {};
-    if (source.trim()) item.source_account = source.trim();
-    if (destination.trim()) item.destination_account = destination.trim();
-    if (Object.keys(item).length > 0) out[type] = item;
-  };
-  add('withdrawal', form.withdrawal_source, form.withdrawal_destination);
-  add('deposit', form.deposit_source, form.deposit_destination);
-  return out;
-}
+import { MailAccountModal } from '../features/mail/MailAccountModal';
+import { MailConfirmModals } from '../features/mail/MailConfirmModals';
+import { MailOAuthConfigModal } from '../features/mail/MailOAuthConfigModal';
+import { MailPreviewModal } from '../features/mail/MailPreviewModal';
+import { attachmentStatusBadge, attachmentStatusLabel, buildTypeDefaults, emptyForm, isOAuthAccount, isOAuthConnected, mailProviderLabel, oauthProviderName, splitFolders } from '../features/mail/model';
+import type { AccountForm } from '../features/mail/model';
+import { usePageStatus } from '../features/usePageStatus';
 
 export function MailPage() {
   const [accounts, setAccounts] = useState<MailAccount[]>([]);
@@ -174,8 +33,7 @@ export function MailPage() {
   const [messages, setMessages] = useState<MailMessage[]>([]);
   const [filterAccount, setFilterAccount] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const { error, setError, notice, setNotice } = usePageStatus();
   const [syncing, setSyncing] = useState('');
   const [importingId, setImportingId] = useState('');
   const [oauthStarting, setOauthStarting] = useState<MailOAuthProvider | ''>('');
@@ -721,427 +579,50 @@ export function MailPage() {
         )}
       </section>
 
-      <Modal
+      <MailAccountModal
         open={accountModalOpen}
+        editingAccount={editingAccount}
+        form={form}
+        setForm={setForm}
+        ledgerAccounts={ledgerAccounts}
+        saving={saving}
         onClose={() => setAccountModalOpen(false)}
-        eyebrow="MAIL ACCOUNT"
-        title={editingAccount ? '编辑邮箱账号' : '添加邮箱账号'}
-        size="lg"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setAccountModalOpen(false)}>
-              取消
-            </Button>
-            <Button loading={saving} onClick={() => void saveAccount()}>
-              保存
-            </Button>
-          </>
-        }
-      >
-        <div style={{ display: 'grid', gap: 14 }}>
-          {isOAuthAccount(editingAccount) && isOAuthConnected(editingAccount) ? (
-            <Notice tone="success">
-              此邮箱通过 {mailProviderLabel(editingAccount?.provider)} OAuth 授权，无需填写密码。授权令牌已加密保存；如需更换账号或重新授权，请关闭后点击页面上方的授权按钮。
-            </Notice>
-          ) : null}
-          {isOAuthAccount(editingAccount) && !isOAuthConnected(editingAccount) ? (
-            <Notice tone="error">
-              {mailProviderLabel(editingAccount?.provider)} OAuth 授权已断开。请关闭后点击页面上方对应授权按钮重新连接。
-            </Notice>
-          ) : null}
-          <div className="form-grid">
-            <Field label="名称">
-              <Input
-                value={form.name}
-                placeholder="例如：支付宝账单邮箱"
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-              />
-            </Field>
-            <Field label="邮箱地址 *">
-              <Input
-                type="email"
-                value={form.email}
-                placeholder="me@example.com"
-                disabled={isOAuthAccount(editingAccount)}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-              />
-            </Field>
-            <Field label="IMAP 服务器 *">
-              <Input
-                value={form.imap_host}
-                placeholder="imap.example.com"
-                onChange={(e) => setForm({ ...form, imap_host: e.target.value })}
-              />
-            </Field>
-            <Field label="IMAP 端口">
-              <Input
-                type="number"
-                value={form.imap_port}
-                onChange={(e) => setForm({ ...form, imap_port: e.target.value })}
-              />
-            </Field>
-            <Field label="用户名" hint="留空默认使用邮箱地址">
-              <Input
-                value={form.username}
-                placeholder="me@example.com"
-                onChange={(e) => setForm({ ...form, username: e.target.value })}
-              />
-            </Field>
-            {!isOAuthAccount(editingAccount) ? (
-              <Field label="密码 / 应用专用密码" hint={editingAccount ? '留空保持不变' : 'QQ/163 等邮箱建议使用应用专用密码'}>
-                <Input
-                  type="password"
-                  value={form.password}
-                  placeholder={editingAccount ? '留空保持不变' : '应用专用密码'}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                />
-              </Field>
-            ) : null}
-            <Field label="文件夹" hint="逗号分隔，默认 INBOX">
-              <Input
-                value={form.folders}
-                placeholder="INBOX, Bills"
-                onChange={(e) => setForm({ ...form, folders: e.target.value })}
-              />
-            </Field>
-            <Field label="首次同步历史天数" hint="仅首次或全量同步时生效">
-              <Input
-                type="number"
-                min={1}
-                value={form.since_days}
-                onChange={(e) => setForm({ ...form, since_days: e.target.value })}
-              />
-            </Field>
-            <Field label="默认币种">
-              <Input
-                value={form.currency}
-                placeholder="CNY"
-                onChange={(e) => setForm({ ...form, currency: e.target.value })}
-              />
-            </Field>
-          </div>
+        onSave={() => void saveAccount()}
+      />
 
-          <div className="check-group">
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.imap_tls}
-                onChange={(e) => setForm({ ...form, imap_tls: e.target.checked })}
-              />
-              <span>使用隐式 TLS（993 端口）；关闭则使用 STARTTLS</span>
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.enabled}
-                onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
-              />
-              <span>启用后台自动同步</span>
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.auto_import}
-                onChange={(e) => setForm({ ...form, auto_import: e.target.checked })}
-              />
-              <span>同步后自动导入 CSV 附件（需配置下方默认账户）</span>
-            </label>
-          </div>
-
-          <div className="check-group">
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.ignore_source_account}
-                onChange={(e) => setForm({ ...form, ignore_source_account: e.target.checked })}
-              />
-              <span>忽略账单中的付款账户列（支付宝/微信“收/付款方式”等，改用下方默认付款账户）</span>
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.ignore_destination_account}
-                onChange={(e) => setForm({ ...form, ignore_destination_account: e.target.checked })}
-              />
-              <span>忽略账单中的收款账户列（改用下方默认对方账户）</span>
-            </label>
-          </div>
-
-          <div>
-            <h3 style={{ fontSize: 15, marginBottom: 8 }}>自动导入默认账户</h3>
-            <p className="small" style={{ color: 'var(--muted)', marginBottom: 10 }}>
-              用于支付宝/微信等没有对方账户列的账单；手动预览/导入时也会复用这里的默认账户。
-            </p>
-            <div className="form-grid">
-              <Field label="支出默认付款账户">
-                <Select
-                  value={form.withdrawal_source}
-                  onChange={(e) => setForm({ ...form, withdrawal_source: e.target.value })}
-                >
-                  <option value="">不设置</option>
-                  {ledgerAccounts.map((a) => (
-                    <option key={a.id} value={a.name}>
-                      {a.name}（{a.type} · {a.currency}）
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="支出默认对方账户">
-                <Select
-                  value={form.withdrawal_destination}
-                  onChange={(e) => setForm({ ...form, withdrawal_destination: e.target.value })}
-                >
-                  <option value="">不设置</option>
-                  {ledgerAccounts.map((a) => (
-                    <option key={a.id} value={a.name}>
-                      {a.name}（{a.type} · {a.currency}）
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="收入默认入账账户">
-                <Select
-                  value={form.deposit_source}
-                  onChange={(e) => setForm({ ...form, deposit_source: e.target.value })}
-                >
-                  <option value="">不设置</option>
-                  {ledgerAccounts.map((a) => (
-                    <option key={a.id} value={a.name}>
-                      {a.name}（{a.type} · {a.currency}）
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="收入默认对方账户">
-                <Select
-                  value={form.deposit_destination}
-                  onChange={(e) => setForm({ ...form, deposit_destination: e.target.value })}
-                >
-                  <option value="">不设置</option>
-                  {ledgerAccounts.map((a) => (
-                    <option key={a.id} value={a.name}>
-                      {a.name}（{a.type} · {a.currency}）
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal
+      <MailPreviewModal
         open={previewOpen}
+        previewAttachment={previewAttachment}
+        preview={preview}
+        previewLoading={previewLoading}
+        importingId={importingId}
         onClose={() => setPreviewOpen(false)}
-        eyebrow="MAIL ATTACHMENT"
-        title={previewAttachment ? `预览：${previewAttachment.filename}` : '预览账单附件'}
-        size="lg"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setPreviewOpen(false)}>
-              关闭
-            </Button>
-            {previewAttachment && preview ? (
-              <Button
-                loading={importingId === previewAttachment.id}
-                onClick={() => void importAttachment(previewAttachment, true)}
-              >
-                导入此附件
-              </Button>
-            ) : null}
-          </>
-        }
-      >
-        {previewLoading ? (
-          <LoadingRows rows={4} />
-        ) : preview ? (
-          <div style={{ display: 'grid', gap: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-              <div>
-                <strong>{preview.filename}</strong>
-                <div className="small" style={{ color: 'var(--muted)' }}>
-                  共 {preview.total_rows} 行{preview.truncated ? '，仅显示前 500 行' : ''}
-                </div>
-              </div>
-              <div className="check-group" style={{ paddingTop: 0, flexWrap: 'wrap' }}>
-                <span className="badge badge--tx-deposit">可导入 {preview.summary.ok}</span>
-                <span className="badge badge--tx-withdrawal">错误 {preview.summary.errors}</span>
-                <span className="badge badge--tx-transfer">重复 {preview.summary.exact_duplicates}</span>
-                <span className="badge badge--tx-opening_balance">
-                  疑似重复 {preview.summary.suspected_duplicates}
-                </span>
-                <span className="badge">跳过 {preview.summary.skipped}</span>
-              </div>
-            </div>
-            {preview.missing_fields && preview.missing_fields.length > 0 ? (
-              <Notice tone="error">
-                尚未映射必填字段：{preview.missing_fields.join('、')}。请编辑邮箱账号补齐默认账户后重试。
-              </Notice>
-            ) : null}
-            <div className="table-wrap">
-              <table className="ledger-table ledger-table--compact">
-                <thead>
-                  <tr>
-                    <th>行</th>
-                    <th>状态</th>
-                    <th>日期</th>
-                    <th>类型</th>
-                    <th>付款 → 收款</th>
-                    <th className="num">金额</th>
-                    <th>描述</th>
-                    <th>提示</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.rows.map((row) => {
-                    const p = row.parsed;
-                    return (
-                      <tr key={row.row_number}>
-                        <td className="mono">{row.row_number}</td>
-                        <td>
-                          <span className={previewStatusBadge(row.status)}>{previewStatusLabel(row.status)}</span>
-                        </td>
-                        <td className="date-cell">{p.date || '—'}</td>
-                        <td>{p.type ? transactionTypeLabels[p.type as TransactionType] ?? p.type : '—'}</td>
-                        <td>
-                          <span className="cell-strong">{p.source_account || '—'}</span>
-                          <span className="cell-sub">→ {p.destination_account || '—'}</span>
-                        </td>
-                        <td className="num mono">{p.amount ? `${p.amount} ${p.currency}` : '—'}</td>
-                        <td className="clamp" title={p.description}>
-                          {p.description || '—'}
-                        </td>
-                        <td style={{ maxWidth: 240 }}>
-                          {row.errors?.length ? (
-                            <span className="small" style={{ color: 'var(--negative)' }}>
-                              {row.errors.join('；')}
-                            </span>
-                          ) : row.duplicate_message ? (
-                            <span className="small" style={{ color: 'var(--muted)' }}>
-                              {row.duplicate_message}
-                            </span>
-                          ) : row.skip_reason ? (
-                            <span className="small" style={{ color: 'var(--muted)' }}>
-                              {row.skip_reason}
-                            </span>
-                          ) : (
-                            <span className="small" style={{ color: 'var(--muted)' }}>
-                              —
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ) : null}
-      </Modal>
+        onImport={(attachment) => void importAttachment(attachment, true)}
+      />
 
-      <Modal
-        open={Boolean(disconnectTarget)}
-        onClose={() => setDisconnectTarget(null)}
-        eyebrow="DISCONNECT OAUTH"
-        title="断开此邮箱的 OAuth 授权？"
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDisconnectTarget(null)}>
-              取消
-            </Button>
-            <Button variant="danger" loading={disconnecting} onClick={() => void confirmDisconnectOAuth()}>
-              确认断开
-            </Button>
-          </>
-        }
-      >
-        <p>
-          将清除「{disconnectTarget?.name || disconnectTarget?.email}」保存在本地的 OAuth 令牌，并尝试通知 Provider 撤销授权；邮箱配置、已同步邮件和已导入交易会保留。之后需重新授权才能继续同步。
-        </p>
-      </Modal>
+      <MailConfirmModals
+        disconnectTarget={disconnectTarget}
+        deleteTarget={deleteTarget}
+        disconnecting={disconnecting}
+        deleting={deleting}
+        onDisconnectClose={() => setDisconnectTarget(null)}
+        onDisconnectConfirm={() => void confirmDisconnectOAuth()}
+        onDeleteClose={() => setDeleteTarget(null)}
+        onDeleteConfirm={() => void confirmDeleteAccount()}
+      />
 
-      <Modal
-        open={Boolean(deleteTarget)}
-        onClose={() => setDeleteTarget(null)}
-        eyebrow="DELETE MAILBOX"
-        title="删除此邮箱账号？"
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
-              取消
-            </Button>
-            <Button variant="danger" loading={deleting} onClick={() => void confirmDeleteAccount()}>
-              确认删除
-            </Button>
-          </>
-        }
-      >
-        <p>
-          将删除邮箱「{deleteTarget?.name || deleteTarget?.email}」的配置、已同步邮件和附件记录。已导入到账本的交易不会被删除。
-        </p>
-      </Modal>
-      <Modal
-        open={Boolean(oauthConfigProvider)}
+      <MailOAuthConfigModal
+        provider={oauthConfigProvider}
+        clientId={oauthConfigClientId}
+        clientSecret={oauthConfigClientSecret}
+        redirect={oauthConfigRedirect}
+        saving={savingOAuthConfig}
+        onClientIdChange={setOauthConfigClientId}
+        onClientSecretChange={setOauthConfigClientSecret}
+        onRedirectChange={setOauthConfigRedirect}
         onClose={() => setOauthConfigProvider(null)}
-        eyebrow="OAUTH CONFIG"
-        title={oauthConfigProvider === 'gmail' ? '配置 Google OAuth 并授权 Gmail' : '配置 Microsoft OAuth 并授权 Outlook'}
-        size="md"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setOauthConfigProvider(null)}>
-              取消
-            </Button>
-            <Button loading={savingOAuthConfig} onClick={() => void saveOAuthConfigAndContinue()}>
-              保存并跳转授权
-            </Button>
-          </>
-        }
-      >
-        <div className="form-grid form-grid--single">
-          <Notice tone="info">
-            {oauthConfigProvider === 'gmail'
-              ? '在 Google Cloud Console 创建 OAuth Web 客户端，并将下方回调地址加入 Authorized redirect URIs；保存后将立即跳转 Google 登录授权。'
-              : '在 Microsoft Entra 应用注册中创建 Web 客户端，并将下方回调地址加入重定向 URI；保存后将立即跳转 Microsoft 登录授权。'}
-          </Notice>
-          <Field label="Client ID *">
-            <Input
-              value={oauthConfigClientId}
-              onChange={(e) => setOauthConfigClientId(e.target.value)}
-              placeholder="xxxxxxxx.apps.googleusercontent.com"
-            />
-          </Field>
-          <Field label="Client Secret *">
-            <Input
-              type="password"
-              value={oauthConfigClientSecret}
-              onChange={(e) => setOauthConfigClientSecret(e.target.value)}
-              placeholder="OAuth Client Secret"
-            />
-          </Field>
-          <Field label="回调地址（需在 Provider 中登记）">
-            <Input
-              value={oauthConfigRedirect}
-              onChange={(e) => setOauthConfigRedirect(e.target.value)}
-              placeholder={`${window.location.origin}/api/v1/mail/oauth/callback`}
-            />
-          </Field>
-          <p className="small" style={{ color: 'var(--muted)' }}>
-            {oauthConfigProvider === 'gmail' ? (
-              <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">
-                打开 Google Cloud Console 凭据页面
-              </a>
-            ) : (
-              <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">
-                打开 Microsoft Entra 应用注册
-              </a>
-            )}
-            {' '}· 凭据会加密保存在服务端，之后点击授权按钮将直接跳转登录。
-          </p>
-        </div>
-      </Modal>
+        onSave={() => void saveOAuthConfigAndContinue()}
+      />
     </div>
   );
 }

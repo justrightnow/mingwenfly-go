@@ -98,25 +98,25 @@ func TestApplyOperatorsAndStopProcessing(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	valid := domain.Rule{
-		Name: "ok", Field: "description", Operator: "contains", Value: "x",
-		ActionField: "category_id", ActionValue: "c", Enabled: true,
+		Name: "ok", Enabled: true,
+		Triggers: []domain.RuleTrigger{{Field: "description", Operator: "contains", Value: "x"}},
+		Actions:  []domain.RuleAction{{Field: "category_id", Value: "c"}},
 	}
 	if err := Validate(valid); err != nil {
 		t.Fatalf("valid rule rejected: %v", err)
 	}
 	badOperator := valid
-	badOperator.Operator = "sounds_like"
+	badOperator.Triggers = []domain.RuleTrigger{{Field: "description", Operator: "sounds_like", Value: "x"}}
 	if err := Validate(badOperator); err == nil {
 		t.Fatal("expected unsupported operator error")
 	}
 	badRegex := valid
-	badRegex.Operator = "regex"
-	badRegex.Value = "["
+	badRegex.Triggers = []domain.RuleTrigger{{Field: "description", Operator: "regex", Value: "["}}
 	if err := Validate(badRegex); err == nil {
 		t.Fatal("expected invalid regex error")
 	}
 	badAction := valid
-	badAction.ActionField = "balance"
+	badAction.Actions = []domain.RuleAction{{Field: "balance", Value: "c"}}
 	if err := Validate(badAction); err == nil {
 		t.Fatal("expected unsupported action error")
 	}

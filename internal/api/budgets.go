@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/justrightnow/mingwenfly-go/internal/budgeting"
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
+	"github.com/justrightnow/mingwenfly-go/internal/service"
 	"github.com/shopspring/decimal"
 )
 
@@ -104,14 +105,7 @@ type budgetRequest struct {
 	AutoBudgetPeriod string    `json:"auto_budget_period"`
 }
 
-type budgetUsage struct {
-	domain.BudgetLimit
-	Spent            string  `json:"spent"`
-	Remaining        string  `json:"remaining"`
-	Percent          float64 `json:"percent"`
-	TransactionCount int     `json:"transaction_count"`
-	OverBudget       bool    `json:"over_budget"`
-}
+type budgetUsage = service.BudgetUsage
 
 func monthStart(t time.Time) time.Time {
 	u := t.UTC()
@@ -122,51 +116,12 @@ func monthEnd(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month()+1, 0, 23, 59, 59, 0, time.UTC)
 }
 
-// rolloverBudget advances an expired auto-budget to its current period and
-// resets its amount to the configured auto-budget amount. The database update
-// is a compare-and-swap on end_date; if another request changed the budget we
-// re-read and retry instead of overwriting its edit.
-func (s *Server) rolloverBudget(ctx context.Context, b domain.BudgetLimit) domain.BudgetLimit {
-	for attempt := 0; attempt < 3; attempt++ {
-		if b.AutoBudgetType != "reset" || !b.Active || b.EndDate.IsZero() {
-			return b
-		}
-		now := time.Now().UTC()
-		if !b.EndDate.Before(now) {
-			return b
-		}
-		oldEnd := b.EndDate
-		next := b
-		next.StartDate, next.EndDate = budgeting.AdvancePeriod(b.EndDate, b.AutoBudgetPeriod, now)
-		if b.AutoBudgetAmount != "" {
-			next.Amount = b.AutoBudgetAmount
-		}
-		updated, ok, err := s.store.AdvanceBudgetPeriod(ctx, next, oldEnd)
-		if err != nil {
-			return b
-		}
-		if ok {
-			return updated
-		}
-		fresh, err := s.store.GetBudget(ctx, b.ID)
-		if err != nil {
-			return b
-		}
-		b = fresh
-	}
-	return b
+func (s *Server) rolloverBudget(ctx context.Context, b domain.Budget) domain.Budget {
+	return s.svc.Budgets.RolloverBudget(ctx, b)
 }
 
-func computeBudgetUsage(b domain.BudgetLimit, txs []domain.Transaction, from, to time.Time) budgetUsage {
-	usage := budgeting.ComputeUsage(b, txs, from, to)
-	return budgetUsage{
-		BudgetLimit:      b,
-		Spent:            usage.Spent.StringFixed(2),
-		Remaining:        usage.Remaining.StringFixed(2),
-		Percent:          usage.Percent,
-		TransactionCount: usage.TransactionCount,
-		OverBudget:       usage.OverBudget,
-	}
+func computeBudgetUsage(b domain.Budget, txs []domain.Transaction, from, to time.Time) budgetUsage {
+	return service.ComputeBudgetUsage(b, txs, from, to)
 }
 
 func (s *Server) createBudget(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +130,7 @@ func (s *Server) createBudget(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err)
 		return
 	}
-	b := domain.BudgetLimit{
+	b := domain.Budget{
 		Name: strings.TrimSpace(in.Name), Amount: in.Amount, Currency: strings.ToUpper(strings.TrimSpace(in.Currency)),
 		StartDate: in.StartDate, EndDate: in.EndDate, Active: true,
 	}

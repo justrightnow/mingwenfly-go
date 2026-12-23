@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { api, ApiError, type Account, type Category, type Recurrence, type TransactionType } from '../api';
 import { errorMessage, flowAccounts, formatDate, formatMoney, toDateInput, transactionTypeLabels } from '../format';
 import { Button, EmptyState, Field, Input, LoadingRows, Modal, Notice, PageHeader, Select, TextArea } from '../components/ui';
+import { usePageStatus } from '../features/usePageStatus';
 
 const txTypes: TransactionType[] = ['withdrawal', 'deposit', 'transfer', 'opening_balance', 'reconciliation'];
 
@@ -54,8 +55,7 @@ export function RecurrencesPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const { error, setError, notice, setNotice } = usePageStatus();
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Recurrence | null>(null);

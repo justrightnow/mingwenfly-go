@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type Webhook, type WebhookDelivery } from '../api';
 import { errorMessage, formatDateTime } from '../format';
 import { Button, EmptyState, Field, Input, LoadingRows, Modal, Notice, PageHeader } from '../components/ui';
+import { usePageStatus } from '../features/usePageStatus';
 
 interface WebhookForm {
   name: string;
@@ -23,8 +24,7 @@ export function WebhooksPage() {
   const [hooks, setHooks] = useState<Webhook[]>([]);
   const [events, setEvents] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const { error, setError, notice, setNotice } = usePageStatus();
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Webhook | null>(null);

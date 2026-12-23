@@ -24,7 +24,7 @@ type importSummary struct {
 func (s *Server) importTransactions(w http.ResponseWriter, r *http.Request) {
 	payload, err := readBodyLimited(r, 8<<20)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeServiceErr(w, err)
 		return
 	}
 	upload := importUpload{Filename: "import.csv", Data: payload}
@@ -32,7 +32,7 @@ func (s *Server) importTransactions(w http.ResponseWriter, r *http.Request) {
 		AllowDuplicates: parseFormBool(r.URL.Query().Get("allow_duplicates")),
 		Source:          "legacy",
 	}
-	batch, err := s.commitImportData(r.Context(), upload, opts)
+	batch, err := s.svc.Imports.CommitImport(r.Context(), upload, opts)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

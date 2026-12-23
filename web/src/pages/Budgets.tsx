@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { api, ApiError, type BudgetUsage } from '../api';
 import { errorMessage, formatDate, formatMoney, formatNumber, toDateInput } from '../format';
 import { Button, EmptyState, Field, Input, LoadingRows, Modal, Notice, PageHeader, Select, TextArea } from '../components/ui';
+import { usePageStatus } from '../features/usePageStatus';
 
 const CURRENCIES = ['CNY', 'USD', 'EUR', 'GBP', 'JPY', 'HKD', 'SGD', 'AUD'];
 
@@ -44,8 +45,7 @@ function emptyForm(): BudgetForm {
 export function BudgetsPage() {
   const [budgets, setBudgets] = useState<BudgetUsage[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const { error, setError, notice, setNotice } = usePageStatus();
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<BudgetUsage | null>(null);

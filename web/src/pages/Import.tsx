@@ -13,123 +13,21 @@ import {
   Field,
   Input,
   LoadingRows,
-  Modal,
   Notice,
   PageHeader,
   Select,
 } from '../components/ui';
-
-type TypeDefaults = Record<string, Record<string, string>>;
-
-const initialTypeDefaults: TypeDefaults = {
-  withdrawal: { source_account: '', destination_account: '' },
-  deposit: { source_account: '', destination_account: '' },
-};
-
-const PRESETS_KEY = 'mingwenfly.import.presets.v1';
-
-interface ImportPreset {
-  id: string;
-  name: string;
-  headers: string[];
-  mapping: Record<string, string>;
-  defaults: Record<string, string>;
-  typeDefaults: TypeDefaults;
-  createdAt: string;
-}
-
-function headersKey(headers: string[]): string {
-  return headers.map((h) => h.trim().toLowerCase()).join('\u0000');
-}
-
-function loadPresets(): ImportPreset[] {
-  try {
-    const raw = localStorage.getItem(PRESETS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is ImportPreset =>
-        Boolean(item) &&
-        typeof item === 'object' &&
-        typeof (item as ImportPreset).id === 'string' &&
-        typeof (item as ImportPreset).name === 'string' &&
-        Array.isArray((item as ImportPreset).headers),
-    );
-  } catch {
-    return [];
-  }
-}
-
-function persistPresets(presets: ImportPreset[]) {
-  try {
-    localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
-  } catch {
-    // Presets are a convenience; ignore quota/private-mode failures.
-  }
-}
-
-function statusLabel(status: string): string {
-  switch (status) {
-    case 'ok':
-      return '可导入';
-    case 'error':
-      return '错误';
-    case 'duplicate':
-      return '重复';
-    case 'suspected_duplicate':
-      return '疑似重复';
-    case 'skip':
-      return '跳过';
-    case 'imported':
-      return '已导入';
-    case 'skipped':
-      return '已跳过';
-    case 'rolled_back':
-      return '已回滚';
-    default:
-      return status;
-  }
-}
-
-function statusBadge(status: string): string {
-  switch (status) {
-    case 'ok':
-    case 'imported':
-      return 'badge badge--tx-deposit';
-    case 'error':
-      return 'badge badge--tx-withdrawal';
-    case 'duplicate':
-    case 'rolled_back':
-      return 'badge badge--tx-transfer';
-    case 'suspected_duplicate':
-      return 'badge badge--tx-opening_balance';
-    default:
-      return 'badge';
-  }
-}
-
-function batchStatusLabel(status: string): string {
-  switch (status) {
-    case 'completed':
-      return '已完成';
-    case 'completed_with_errors':
-      return '部分完成';
-    case 'rolled_back':
-      return '已回滚';
-    case 'importing':
-      return '导入中';
-    default:
-      return status;
-  }
-}
+import { ImportModals } from '../features/import/ImportModals';
+import { batchStatusLabel, headersKey, loadPresets, persistPresets, statusBadge, statusLabel } from '../features/import/model';
+import { initialTypeDefaults } from '../features/import/model';
+import type { ImportPreset, TypeDefaults } from '../features/import/model';
+import { usePageStatus } from '../features/usePageStatus';
 
 export function ImportPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [batches, setBatches] = useState<ImportBatch[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const { error, setError, notice, setNotice } = usePageStatus();
 
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -764,137 +662,19 @@ export function ImportPage() {
         )}
       </section>
 
-      <Modal
-        open={detailOpen}
-        onClose={() => {
+      <ImportModals
+        detailOpen={detailOpen}
+        detail={detail}
+        detailLoading={detailLoading}
+        rollbackOpen={rollbackOpen}
+        rollbackBusy={rollbackBusy}
+        onCloseDetail={() => {
           setDetailOpen(false);
           setRollbackOpen(false);
         }}
-        eyebrow="IMPORT BATCH"
-        title={detail ? `导入批次：${detail.filename}` : '导入详情'}
-        size="lg"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDetailOpen(false)}>
-              关闭
-            </Button>
-            {detail && (detail.status === 'completed' || detail.status === 'completed_with_errors') ? (
-              <Button variant="danger" onClick={() => setRollbackOpen(true)}>
-                回滚此批次
-              </Button>
-            ) : null}
-          </>
-        }
-      >
-        {detailLoading ? (
-          <LoadingRows rows={4} />
-        ) : detail ? (
-          <div style={{ display: 'grid', gap: 14 }}>
-            <div className="detail-list">
-              <dl className="detail-grid">
-                <div>
-                  <dt>状态</dt>
-                  <dd>{batchStatusLabel(detail.status)}</dd>
-                </div>
-                <div>
-                  <dt>总行数 / 已导入</dt>
-                  <dd>
-                    {detail.total_rows} / {detail.imported_transactions}
-                  </dd>
-                </div>
-                <div>
-                  <dt>重复跳过 / 疑似跳过</dt>
-                  <dd>
-                    {detail.skipped_duplicates} / {detail.skipped_suspected}
-                  </dd>
-                </div>
-                <div>
-                  <dt>错误行</dt>
-                  <dd>{detail.error_count}</dd>
-                </div>
-                <div>
-                  <dt>文件 SHA-256</dt>
-                  <dd className="mono small">{detail.file_sha256 || '—'}</dd>
-                </div>
-                <div>
-                  <dt>创建时间</dt>
-                  <dd>{formatDateTime(detail.created_at)}</dd>
-                </div>
-              </dl>
-            </div>
-            <div className="table-wrap">
-              <table className="ledger-table ledger-table--compact">
-                <thead>
-                  <tr>
-                    <th>行</th>
-                    <th>状态</th>
-                    <th>日期</th>
-                    <th>付款 → 收款</th>
-                    <th className="num">金额</th>
-                    <th>描述</th>
-                    <th>提示</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(detail.rows ?? []).map((row) => {
-                    const p = (row.parsed ?? {}) as Record<string, unknown>;
-                    const src = typeof p.source_account === 'string' ? p.source_account : '';
-                    const dst = typeof p.destination_account === 'string' ? p.destination_account : '';
-                    const date = typeof p.date === 'string' ? p.date : '';
-                    const amount = typeof p.amount === 'string' ? p.amount : '';
-                    const currency = typeof p.currency === 'string' ? p.currency : '';
-                    const description = typeof p.description === 'string' ? p.description : '';
-                    return (
-                      <tr key={row.id ?? row.row_number}>
-                        <td className="mono">{row.row_number}</td>
-                        <td>
-                          <span className={statusBadge(row.status)}>{statusLabel(row.status)}</span>
-                        </td>
-                        <td className="date-cell">{date || '—'}</td>
-                        <td>
-                          {src || '—'} → {dst || '—'}
-                        </td>
-                        <td className="num mono">{amount ? `${amount} ${currency}` : '—'}</td>
-                        <td className="clamp" title={description}>
-                          {description || '—'}
-                        </td>
-                        <td style={{ maxWidth: 280 }}>
-                          {row.error || row.dedup_message || row.skip_reason || '—'}
-                          {row.matched_group_id ? (
-                            <span className="cell-sub mono">匹配组 {row.matched_group_id.slice(0, 8)}</span>
-                          ) : null}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        ) : null}
-      </Modal>
-
-      <Modal
-        open={rollbackOpen}
-        onClose={() => setRollbackOpen(false)}
-        eyebrow="ROLLBACK"
-        title="回滚此导入批次？"
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setRollbackOpen(false)}>
-              取消
-            </Button>
-            <Button variant="danger" loading={rollbackBusy} onClick={() => void rollbackDetail()}>
-              确认回滚
-            </Button>
-          </>
-        }
-      >
-        <p>
-          将软删除该批次导入的 {detail?.imported_transactions ?? 0} 笔交易，并回滚相关账户余额。源文件和导入记录会保留为“已回滚”。
-        </p>
-      </Modal>
+        onRollbackOpenChange={setRollbackOpen}
+        onRollback={() => void rollbackDetail()}
+      />
     </div>
   );
 }

@@ -70,3 +70,23 @@ export const toLabels: Record<TransactionType, string> = {
   opening_balance: '入账账户（余额增加）',
   reconciliation: '入账账户（余额增加）',
 };
+
+export interface TxFilters {
+  accountId: string;
+  type: string;
+  categoryId: string;
+  tagId: string;
+  dateFrom: string;
+  dateTo: string;
+  search: string;
+}
+
+export const emptyTxFilters: TxFilters = {
+  accountId: '',
+  type: '',
+  categoryId: '',
+  tagId: '',
+  dateFrom: '',
+  dateTo: '',
+  search: '',
+};

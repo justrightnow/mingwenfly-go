@@ -41,6 +41,12 @@ func Handler() http.Handler {
 			"/api/v1/accounts/{id}/balance": map[string]any{
 				"post": operation("AdjustBalance", "Apply a signed balance adjustment", "object"),
 			},
+			"/api/v1/onchain/wallet": map[string]any{
+				"get": operation("GetOnchainWallet", "Read Ethereum native balance and recent native ETH transfers from JSON-RPC (read-only, optional address)", "object"),
+			},
+			"/api/v1/hyperliquid/wallet": map[string]any{
+				"get": operation("GetHyperliquidWallet", "Read Hyperliquid account state, fills, funding and ledger activity with per-coin statistics (read-only, optional address)", "object"),
+			},
 			"/api/v1/transactions": map[string]any{
 				"get":  operation("ListTransactions", "List journal lines (filters, search, sort, limit, offset; X-Total-Count)", "array"),
 				"post": operation("CreateTransaction", "Create a balanced transaction", "array"),
@@ -85,14 +91,14 @@ func Handler() http.Handler {
 			},
 			"/api/v1/recurrences": map[string]any{
 				"get":  operation("ListRecurrences", "List recurring templates", "array"),
-				"post": operation("CreateRecurrence", "Create a recurring template (prefer repeat_type/repeat_every; interval_days is deprecated)", "object"),
+				"post": operation("CreateRecurrence", "Create a recurring template", "object"),
 			},
 			"/api/v1/recurrences/run-due": map[string]any{
 				"post": operation("RunDueRecurrences", "Execute all recurrences due on or before as_of", "object"),
 			},
 			"/api/v1/recurrences/{id}": map[string]any{
 				"get":    operation("GetRecurrence", "Get a recurring template", "object"),
-				"put":    operation("UpdateRecurrence", "Update a recurring template (prefer repeat_type/repeat_every; interval_days is deprecated)", "object"),
+				"put":    operation("UpdateRecurrence", "Update a recurring template", "object"),
 				"delete": operation("DeleteRecurrence", "Delete a recurring template", "none"),
 			},
 			"/api/v1/recurrences/{id}/run": map[string]any{

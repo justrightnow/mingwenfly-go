@@ -33,10 +33,10 @@ func ComputeSummary(accounts []domain.Account, txs []domain.Transaction) Summary
 	}
 	seen := make(map[string]bool, len(txs)/2)
 	for _, tx := range txs {
-		if seen[tx.PairKey()] {
+		if seen[tx.PairID] {
 			continue
 		}
-		seen[tx.PairKey()] = true
+		seen[tx.PairID] = true
 		switch tx.Type {
 		case domain.TxDeposit:
 			out.Income = out.Income.Add(tx.Amount.Amount)
@@ -53,10 +53,10 @@ func CategoryTotals(txs []domain.Transaction, typ domain.TransactionType) map[st
 	out := make(map[string]decimal.Decimal)
 	seen := make(map[string]bool, len(txs)/2)
 	for _, tx := range txs {
-		if tx.Type != typ || tx.CategoryID == "" || seen[tx.PairKey()] {
+		if tx.Type != typ || tx.CategoryID == "" || seen[tx.PairID] {
 			continue
 		}
-		seen[tx.PairKey()] = true
+		seen[tx.PairID] = true
 		out[tx.CategoryID] = out[tx.CategoryID].Add(tx.Amount.Amount)
 	}
 	return out
@@ -75,10 +75,10 @@ func AccountFlows(accounts []domain.Account, txs []domain.Transaction) []Account
 	outflow := map[string]decimal.Decimal{}
 	seen := map[string]bool{}
 	for _, tx := range txs {
-		if seen[tx.PairKey()] {
+		if seen[tx.PairID] {
 			continue
 		}
-		seen[tx.PairKey()] = true
+		seen[tx.PairID] = true
 		sourceDelta, targetDelta, ok := ledger.Deltas(tx.Type, tx.Amount.Amount)
 		if !ok {
 			continue
@@ -104,10 +104,10 @@ func TagTotals(txs []domain.Transaction) (income, expense map[string]decimal.Dec
 	expense = map[string]decimal.Decimal{}
 	seen := map[string]bool{}
 	for _, tx := range txs {
-		if seen[tx.PairKey()] {
+		if seen[tx.PairID] {
 			continue
 		}
-		seen[tx.PairKey()] = true
+		seen[tx.PairID] = true
 		for _, tagID := range tx.TagIDs {
 			switch tx.Type {
 			case domain.TxDeposit:
@@ -131,10 +131,10 @@ func Monthly(txs []domain.Transaction) map[string]MonthTotals {
 	out := make(map[string]MonthTotals)
 	seen := make(map[string]bool, len(txs)/2)
 	for _, tx := range txs {
-		if seen[tx.PairKey()] {
+		if seen[tx.PairID] {
 			continue
 		}
-		seen[tx.PairKey()] = true
+		seen[tx.PairID] = true
 		month := tx.Date.UTC().Format("2006-01")
 		t := out[month]
 		switch tx.Type {
@@ -173,10 +173,10 @@ func NetWorthSeries(accounts []domain.Account, txs []domain.Transaction, from, t
 	movements := make([]movement, 0, len(txs)/2)
 	seen := map[string]bool{}
 	for _, tx := range txs {
-		if seen[tx.PairKey()] {
+		if seen[tx.PairID] {
 			continue
 		}
-		seen[tx.PairKey()] = true
+		seen[tx.PairID] = true
 		sourceDelta, targetDelta, ok := ledger.Deltas(tx.Type, tx.Amount.Amount)
 		if !ok {
 			continue

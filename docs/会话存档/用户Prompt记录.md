@@ -680,3 +680,19 @@ Gmail OAuth 未配置：请设置 GOOGLE_OAUTH_CLIENT_ID 和 GOOGLE_OAUTH_CLIENT
 ```text
 逐一落实
 ```
+
+### 40. 不考虑数据问题，完成所有
+
+- 日期时间：2026-12-23 18:05 +0800
+- 所属会话存档：[代码库历史与架构分析](2026-12-21-代码库历史与架构分析.md)
+- 任务类型：功能开发 / 代码评审
+- 涉及模块：整体架构、Store/owner、交易、导入、规则、预算、报表、周期交易、邮箱、Web 前端、文档
+- 是否涉及代码修改：是
+- 状态：已完成
+- 关键词/标签：应用服务层、service.Error、sqlx.Rebind、ownerTables、动态表发现、删除历史兼容字段、PairID、Budget、PairKey、IntervalDays、Rule 旧字段、csvio 仅导出、前端 feature 拆分、usePageStatus、架构文档
+- 关联 PR/Issue：无
+- 备注：跳过数据迁移直接完成剩余简化；新增 `internal/service` 并由 `internal/api` 薄委托；Store 占位符改 sqlx.Rebind、owner 表动态发现；删除 PairKey/IntervalDays/Rule 旧字段/BudgetLimit；前端拆分 Transactions/Mail/Rules/Import/Reports 并抽取共享 hook；更新 `docs/architecture.md`。`go test ./...`、`go vet ./...`、`cd web && npm run build` 均通过
+
+```text
+不考虑数据问题，完成所有
+```

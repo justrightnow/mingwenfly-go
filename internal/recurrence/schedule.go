@@ -23,24 +23,14 @@ const (
 
 var repeatTypes = []string{RepeatDaily, RepeatWeekly, RepeatMonthly, RepeatYearly, RepeatNDays}
 
-// Normalize applies defaults to a recurrence. RepeatEvery is authoritative for
-// n_days; IntervalDays is kept as a legacy mirror for older clients/schemas.
+// Normalize applies defaults to a recurrence.
 func Normalize(r domain.Recurrence) domain.Recurrence {
 	r.RepeatType = strings.ToLower(strings.TrimSpace(r.RepeatType))
 	if r.RepeatType == "" {
 		r.RepeatType = RepeatNDays
 	}
 	if r.RepeatEvery <= 0 {
-		if r.RepeatType == RepeatNDays && r.IntervalDays > 0 {
-			r.RepeatEvery = r.IntervalDays
-		} else {
-			r.RepeatEvery = 1
-		}
-	}
-	if r.RepeatType == RepeatNDays {
-		r.IntervalDays = r.RepeatEvery
-	} else if r.IntervalDays <= 0 {
-		r.IntervalDays = 1
+		r.RepeatEvery = 1
 	}
 	return r
 }

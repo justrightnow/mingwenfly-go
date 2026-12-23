@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -20,22 +19,6 @@ import (
 // SupportedWebhookEvents lists events that can be subscribed to.
 var SupportedWebhookEvents = []string{
 	"transaction.created", "recurrence.executed", "budget.over_budget", "webhook.test",
-}
-
-func webhookMatches(hook domain.Webhook, event string) bool {
-	if len(hook.Events) == 0 {
-		return true
-	}
-	for _, pattern := range hook.Events {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" || pattern == "*" || pattern == event {
-			return true
-		}
-		if strings.HasSuffix(pattern, ".*") && strings.HasPrefix(event, strings.TrimSuffix(pattern, "*")) {
-			return true
-		}
-	}
-	return false
 }
 
 func validateWebhookURL(raw string) error {
@@ -60,77 +43,16 @@ func normalizeWebhookEvents(events []string) []string {
 	return out
 }
 
-// dispatchEvent sends an event to the deprecated legacy env webhook (kept until
-// v1.0) and all subscribed database webhooks, recording each delivery attempt.
 func (s *Server) dispatchEvent(ctx context.Context, event string, payload any) {
-	if s.webhook != nil && s.webhook.URL != "" {
-		_, _ = s.webhook.SendWithResult(ctx, event, payload)
-	}
-	hooks, err := s.store.ListWebhooks(ctx)
-	if err != nil {
-		return
-	}
-	for _, hook := range hooks {
-		if !hook.Active || !webhookMatches(hook, event) {
-			continue
-		}
-		s.deliverWebhook(ctx, hook, event, payload)
-	}
+	s.svc.DispatchEvent(ctx, event, payload)
 }
 
-const webhookMaxAttempts = 3
-
 func (s *Server) deliverWebhook(ctx context.Context, hook domain.Webhook, event string, payload any) domain.WebhookDelivery {
-	client := &notify.Webhook{URL: hook.URL, Secret: hook.Secret}
-	body, _ := json.Marshal(map[string]any{"event": event, "payload": payload, "sent_at": time.Now().UTC()})
-	var result notify.DeliveryResult
-	var err error
-	attempts := 0
-	for attempts < webhookMaxAttempts {
-		attempts++
-		result, err = client.SendRaw(ctx, body)
-		if err == nil {
-			break
-		}
-		if attempts < webhookMaxAttempts {
-			select {
-			case <-ctx.Done():
-				attempts = webhookMaxAttempts
-			case <-time.After(time.Duration(attempts) * 100 * time.Millisecond):
-			}
-		}
-	}
-	delivery := domain.WebhookDelivery{
-		WebhookID:    hook.ID,
-		Event:        event,
-		URL:          hook.URL,
-		Payload:      string(body),
-		StatusCode:   result.StatusCode,
-		ResponseBody: result.ResponseBody,
-		Success:      err == nil,
-		Attempts:     attempts,
-		DurationMS:   result.DurationMS,
-	}
-	if err != nil {
-		delivery.Error = err.Error()
-	}
-	persistCtx := context.WithoutCancel(ctx)
-	saved, saveErr := s.store.CreateWebhookDelivery(persistCtx, delivery)
-	if err != nil {
-		_, _ = s.store.CreateNotification(persistCtx, domain.Notification{
-			Title:   "Webhook delivery failed",
-			Message: fmt.Sprintf("%s to %s failed after %d attempt(s): %s", event, hook.URL, attempts, err.Error()),
-			Type:    "error",
-		})
-	}
-	if saveErr != nil {
-		return delivery
-	}
-	return saved
+	return s.svc.DeliverWebhook(ctx, hook, event, payload)
 }
 
 func (s *Server) createNotification(ctx context.Context, title, message, typ string) {
-	_, _ = s.store.CreateNotification(ctx, domain.Notification{Title: title, Message: message, Type: typ})
+	s.svc.CreateNotification(ctx, title, message, typ)
 }
 
 type webhookRequest struct {

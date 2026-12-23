@@ -16,16 +16,7 @@ func normalizeRecurrenceDefaults(r domain.Recurrence) domain.Recurrence {
 		r.RepeatType = "n_days"
 	}
 	if r.RepeatEvery <= 0 {
-		if r.IntervalDays > 0 {
-			r.RepeatEvery = r.IntervalDays
-		} else {
-			r.RepeatEvery = 1
-		}
-	}
-	if r.RepeatType == "n_days" {
-		r.IntervalDays = r.RepeatEvery
-	} else if r.IntervalDays <= 0 {
-		r.IntervalDays = 1
+		r.RepeatEvery = 1
 	}
 	return r
 }
@@ -35,9 +26,9 @@ func (s *Store) CreateRecurrence(ctx context.Context, r domain.Recurrence) (doma
 		r.ID = uuid.NewString()
 	}
 	r = normalizeRecurrenceDefaults(r)
-	err := s.exec(ctx, `INSERT INTO recurrences(id,owner_id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active,repeat_type,repeat_every,repeat_until,remaining_repetitions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	err := s.exec(ctx, `INSERT INTO recurrences(id,owner_id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,next_date,active,repeat_type,repeat_every,repeat_until,remaining_repetitions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, s.owner(ctx), r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description,
-		nullString(r.CategoryID), r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active,
+		nullString(r.CategoryID), r.StartDate.Format(time.RFC3339), r.NextDate.Format(time.RFC3339), r.Active,
 		r.RepeatType, r.RepeatEvery, nullTime(r.RepeatUntil), r.RemainingRepetitions)
 	return r, err
 }
@@ -48,7 +39,7 @@ func (s *Store) scanRecurrence(scan func(dest ...any) error) (domain.Recurrence,
 	var category, until sql.NullString
 	var active int
 	if err := scan(&r.ID, &r.Name, &typ, &r.SourceID, &r.TargetID, &r.Amount, &r.Currency, &r.Description, &category,
-		&start, &r.IntervalDays, &next, &active, &r.RepeatType, &r.RepeatEvery, &until, &r.RemainingRepetitions); err != nil {
+		&start, &next, &active, &r.RepeatType, &r.RepeatEvery, &until, &r.RemainingRepetitions); err != nil {
 		return domain.Recurrence{}, err
 	}
 	r.Type = domain.TransactionType(typ)
@@ -62,7 +53,7 @@ func (s *Store) scanRecurrence(scan func(dest ...any) error) (domain.Recurrence,
 	return r, nil
 }
 
-const recurrenceColumns = `id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,interval_days,next_date,active,repeat_type,repeat_every,repeat_until,remaining_repetitions`
+const recurrenceColumns = `id,name,type,source_id,target_id,amount,currency,description,category_id,start_date,next_date,active,repeat_type,repeat_every,repeat_until,remaining_repetitions`
 
 func (s *Store) GetRecurrence(ctx context.Context, id string) (domain.Recurrence, error) {
 	row := s.queryRow(ctx, `SELECT `+recurrenceColumns+` FROM recurrences WHERE id=? AND owner_id=?`, id, s.owner(ctx))
@@ -89,7 +80,7 @@ func sameRecurrence(a, b domain.Recurrence) bool {
 		a.Description == b.Description && a.CategoryID == b.CategoryID &&
 		a.StartDate.Equal(b.StartDate) && a.NextDate.Equal(b.NextDate) &&
 		a.Active == b.Active && a.RepeatType == b.RepeatType &&
-		a.RepeatEvery == b.RepeatEvery && a.IntervalDays == b.IntervalDays &&
+		a.RepeatEvery == b.RepeatEvery &&
 		a.RepeatUntil.Equal(b.RepeatUntil) && a.RemainingRepetitions == b.RemainingRepetitions
 }
 
@@ -140,9 +131,9 @@ func (s *Store) ListRecurrences(ctx context.Context) ([]domain.Recurrence, error
 
 func (s *Store) updateRecurrenceRow(ctx context.Context, r domain.Recurrence) (domain.Recurrence, error) {
 	r = normalizeRecurrenceDefaults(r)
-	err := s.exec(ctx, `UPDATE recurrences SET name=?,type=?,source_id=?,target_id=?,amount=?,currency=?,description=?,category_id=?,start_date=?,interval_days=?,next_date=?,active=?,repeat_type=?,repeat_every=?,repeat_until=?,remaining_repetitions=? WHERE id=? AND owner_id=?`,
+	err := s.exec(ctx, `UPDATE recurrences SET name=?,type=?,source_id=?,target_id=?,amount=?,currency=?,description=?,category_id=?,start_date=?,next_date=?,active=?,repeat_type=?,repeat_every=?,repeat_until=?,remaining_repetitions=? WHERE id=? AND owner_id=?`,
 		r.Name, string(r.Type), r.SourceID, r.TargetID, r.Amount, r.Currency, r.Description, nullString(r.CategoryID),
-		r.StartDate.Format(time.RFC3339), r.IntervalDays, r.NextDate.Format(time.RFC3339), r.Active,
+		r.StartDate.Format(time.RFC3339), r.NextDate.Format(time.RFC3339), r.Active,
 		r.RepeatType, r.RepeatEvery, nullTime(r.RepeatUntil), r.RemainingRepetitions, r.ID, s.owner(ctx))
 	return r, err
 }

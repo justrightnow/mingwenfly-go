@@ -12,18 +12,13 @@ export interface RuleAction {
 export interface Rule {
   id: string;
   name: string;
-  field: string;
-  operator: string;
-  value: string;
-  action_field: string;
-  action_value: string;
   enabled: boolean;
   priority: number;
   rule_group_id?: string;
   stop_processing: boolean;
   any_trigger: boolean;
-  triggers?: RuleTrigger[];
-  actions?: RuleAction[];
+  triggers: RuleTrigger[];
+  actions: RuleAction[];
 }
 
 export interface RuleInput {

@@ -10,7 +10,7 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-func (s *Store) CreateBudget(ctx context.Context, b domain.BudgetLimit) (domain.BudgetLimit, error) {
+func (s *Store) CreateBudget(ctx context.Context, b domain.Budget) (domain.Budget, error) {
 	if b.ID == "" {
 		b.ID = uuid.NewString()
 	}
@@ -23,15 +23,15 @@ func (s *Store) CreateBudget(ctx context.Context, b domain.BudgetLimit) (domain.
 	return b, err
 }
 
-func (s *Store) ListBudgets(ctx context.Context) ([]domain.BudgetLimit, error) {
+func (s *Store) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
 	rows, err := s.query(ctx, `SELECT id,name,amount,currency,start_date,end_date,active,notes,auto_budget_type,auto_budget_amount,auto_budget_period FROM budgets WHERE owner_id=? ORDER BY start_date`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.BudgetLimit
+	var out []domain.Budget
 	for rows.Next() {
-		var b domain.BudgetLimit
+		var b domain.Budget
 		var start, end string
 		var active int
 		if err := rows.Scan(&b.ID, &b.Name, &b.Amount, &b.Currency, &start, &end, &active, &b.Notes, &b.AutoBudgetType, &b.AutoBudgetAmount, &b.AutoBudgetPeriod); err != nil {
@@ -45,13 +45,13 @@ func (s *Store) ListBudgets(ctx context.Context) ([]domain.BudgetLimit, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) GetBudget(ctx context.Context, id string) (domain.BudgetLimit, error) {
+func (s *Store) GetBudget(ctx context.Context, id string) (domain.Budget, error) {
 	row := s.queryRow(ctx, `SELECT id,name,amount,currency,start_date,end_date,active,notes,auto_budget_type,auto_budget_amount,auto_budget_period FROM budgets WHERE id=? AND owner_id=?`, id, s.owner(ctx))
-	var b domain.BudgetLimit
+	var b domain.Budget
 	var start, end string
 	var active int
 	if err := row.Scan(&b.ID, &b.Name, &b.Amount, &b.Currency, &start, &end, &active, &b.Notes, &b.AutoBudgetType, &b.AutoBudgetAmount, &b.AutoBudgetPeriod); err != nil {
-		return domain.BudgetLimit{}, err
+		return domain.Budget{}, err
 	}
 	b.StartDate, _ = time.Parse(time.RFC3339, start)
 	b.EndDate, _ = time.Parse(time.RFC3339, end)
@@ -59,9 +59,9 @@ func (s *Store) GetBudget(ctx context.Context, id string) (domain.BudgetLimit, e
 	return b, nil
 }
 
-func (s *Store) UpdateBudget(ctx context.Context, b domain.BudgetLimit) (domain.BudgetLimit, error) {
+func (s *Store) UpdateBudget(ctx context.Context, b domain.Budget) (domain.Budget, error) {
 	if _, err := decimal.NewFromString(b.Amount); err != nil {
-		return domain.BudgetLimit{}, fmt.Errorf("invalid amount: %w", err)
+		return domain.Budget{}, fmt.Errorf("invalid amount: %w", err)
 	}
 	if b.AutoBudgetType == "" {
 		b.AutoBudgetType = "none"
@@ -75,7 +75,7 @@ func (s *Store) UpdateBudget(ctx context.Context, b domain.BudgetLimit) (domain.
 // AdvanceBudgetPeriod updates only the rolled period and amount when the stored
 // end_date still matches oldEnd. It prevents a concurrent budget edit from
 // being overwritten by a stale rollover calculation.
-func (s *Store) AdvanceBudgetPeriod(ctx context.Context, b domain.BudgetLimit, oldEnd time.Time) (domain.BudgetLimit, bool, error) {
+func (s *Store) AdvanceBudgetPeriod(ctx context.Context, b domain.Budget, oldEnd time.Time) (domain.Budget, bool, error) {
 	ok := false
 	err := s.withTx(ctx, func(tx *Store) error {
 		res, err := tx.tx.ExecContext(ctx, tx.bind(`UPDATE budgets SET amount=?,start_date=?,end_date=? WHERE id=? AND owner_id=? AND end_date=?`),

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -28,17 +29,83 @@ func (s *Store) owner(ctx context.Context) string {
 	return OwnerFromContext(ctx)
 }
 
+// ownerTables discovers every table carrying an owner_id column. Keeping this
+// metadata-driven means new tenant tables are automatically included in
+// claim/delete/migration operations.
+func (s *Store) ownerTables(ctx context.Context) ([]string, error) {
+	if s.pg {
+		rows, err := s.query(ctx, `SELECT table_name FROM information_schema.columns WHERE table_schema=current_schema() AND column_name='owner_id' ORDER BY table_name`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return nil, err
+			}
+			out = append(out, name)
+		}
+		return out, rows.Err()
+	}
+	rows, err := s.query(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	var out []string
+	for _, name := range names {
+		cols, err := s.query(ctx, `PRAGMA table_info(`+name+`)`)
+		if err != nil {
+			return nil, err
+		}
+		hasOwner := false
+		for cols.Next() {
+			var cid, notNull, pk int
+			var col, typ string
+			var dflt sql.NullString
+			if err := cols.Scan(&cid, &col, &typ, &notNull, &dflt, &pk); err != nil {
+				cols.Close()
+				return nil, err
+			}
+			if col == "owner_id" {
+				hasOwner = true
+			}
+		}
+		if err := cols.Err(); err != nil {
+			cols.Close()
+			return nil, err
+		}
+		cols.Close()
+		if hasOwner {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
 // ClaimUnownedData assigns legacy rows without an owner to the given user.
 func (s *Store) ClaimUnownedData(ctx context.Context, ownerID string) error {
 	if ownerID == "" {
 		return nil
 	}
-	tables := []string{
-		"accounts", "categories", "tags", "budgets", "transactions", "piggy_banks",
-		"audit_log", "rules", "recurrences", "attachments", "rule_groups",
-		"transaction_links", "webhooks", "webhook_deliveries", "notifications",
-		"import_batches", "import_rows",
-		"mail_accounts", "mail_messages", "mail_attachments", "mail_oauth_states",
+	tables, err := s.ownerTables(ctx)
+	if err != nil {
+		return err
 	}
 	for _, table := range tables {
 		if err := s.exec(ctx, `UPDATE `+table+` SET owner_id=? WHERE owner_id=''`, ownerID); err != nil {
@@ -165,20 +232,14 @@ func (s *Store) DeleteUserData(ctx context.Context, ownerID string) error {
 	if ownerID == "" {
 		return errors.New("owner id is required")
 	}
-	tables := []string{
-		"transaction_tags", "transactions", "accounts", "categories", "tags", "budgets",
-		"piggy_banks", "audit_log", "rules", "recurrences", "attachments", "rule_groups",
-		"transaction_links", "webhook_deliveries", "webhooks", "notifications",
-		"import_rows", "import_batches",
-		"mail_attachments", "mail_messages", "mail_oauth_states", "mail_accounts",
+	if err := s.exec(ctx, `DELETE FROM transaction_tags WHERE transaction_id IN (SELECT id FROM transactions WHERE owner_id=?)`, ownerID); err != nil {
+		return err
+	}
+	tables, err := s.ownerTables(ctx)
+	if err != nil {
+		return err
 	}
 	for _, table := range tables {
-		if table == "transaction_tags" {
-			if err := s.exec(ctx, `DELETE FROM transaction_tags WHERE transaction_id IN (SELECT id FROM transactions WHERE owner_id=?)`, ownerID); err != nil {
-				return err
-			}
-			continue
-		}
 		if err := s.exec(ctx, `DELETE FROM `+table+` WHERE owner_id=?`, ownerID); err != nil {
 			return err
 		}

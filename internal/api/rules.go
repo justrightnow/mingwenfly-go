@@ -10,15 +10,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
 	"github.com/justrightnow/mingwenfly-go/internal/rules"
+	"github.com/justrightnow/mingwenfly-go/internal/service"
 )
 
 type ruleRequest struct {
 	Name           string               `json:"name"`
-	Field          string               `json:"field"`
-	Operator       string               `json:"operator"`
-	Value          string               `json:"value"`
-	ActionField    string               `json:"action_field"`
-	ActionValue    string               `json:"action_value"`
 	Enabled        *bool                `json:"enabled"`
 	Priority       int                  `json:"priority"`
 	RuleGroupID    *string              `json:"rule_group_id"`
@@ -33,38 +29,11 @@ func (in ruleRequest) toRule(base domain.Rule) domain.Rule {
 	if in.Name != "" {
 		out.Name = strings.TrimSpace(in.Name)
 	}
-	if len(in.Triggers) > 0 {
-		// Triggers/Actions are authoritative when provided; legacy fields are
-		// only accepted for compatibility and are mirrored by Normalize.
+	if in.Triggers != nil {
 		out.Triggers = in.Triggers
-		out.Field, out.Operator, out.Value = "", "", ""
-	} else if in.Field != "" || in.Operator != "" || in.Value != "" {
-		trigger := domain.RuleTrigger{Field: in.Field, Operator: in.Operator, Value: in.Value}
-		if trigger.Field == "" {
-			trigger.Field = out.Field
-		}
-		if trigger.Operator == "" {
-			trigger.Operator = out.Operator
-		}
-		if trigger.Value == "" {
-			trigger.Value = out.Value
-		}
-		out.Triggers = []domain.RuleTrigger{trigger}
-		out.Field, out.Operator, out.Value = "", "", ""
 	}
-	if len(in.Actions) > 0 {
+	if in.Actions != nil {
 		out.Actions = in.Actions
-		out.ActionField, out.ActionValue = "", ""
-	} else if in.ActionField != "" || in.ActionValue != "" {
-		action := domain.RuleAction{Field: in.ActionField, Value: in.ActionValue}
-		if action.Field == "" {
-			action.Field = out.ActionField
-		}
-		if action.Value == "" {
-			action.Value = out.ActionValue
-		}
-		out.Actions = []domain.RuleAction{action}
-		out.ActionField, out.ActionValue = "", ""
 	}
 	if in.Enabled != nil {
 		out.Enabled = *in.Enabled
@@ -85,44 +54,11 @@ func (in ruleRequest) toRule(base domain.Rule) domain.Rule {
 }
 
 func (s *Server) validateRuleGroup(ctx context.Context, groupID string) error {
-	if groupID == "" {
-		return nil
-	}
-	groups, err := s.store.ListRuleGroups(ctx)
-	if err != nil {
-		return err
-	}
-	for _, g := range groups {
-		if g.ID == groupID {
-			return nil
-		}
-	}
-	return errors.New("rule_group_id does not exist")
+	return s.svc.Rules.ValidateGroup(ctx, groupID)
 }
 
 func (s *Server) activeRules(ctx context.Context) ([]domain.Rule, error) {
-	ruleList, err := s.store.ListRules(ctx)
-	if err != nil {
-		return nil, err
-	}
-	groups, err := s.store.ListRuleGroups(ctx)
-	if err != nil {
-		return ruleList, nil
-	}
-	inactive := make(map[string]bool)
-	for _, g := range groups {
-		if !g.Active {
-			inactive[g.ID] = true
-		}
-	}
-	out := make([]domain.Rule, 0, len(ruleList))
-	for _, r := range ruleList {
-		if r.RuleGroupID != "" && inactive[r.RuleGroupID] {
-			continue
-		}
-		out = append(out, rules.Normalize(r))
-	}
-	return out, nil
+	return s.svc.Rules.Active(ctx)
 }
 
 func (s *Server) getRule(w http.ResponseWriter, r *http.Request) {
@@ -289,7 +225,7 @@ func (s *Server) listRules(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	match := func(rule domain.Rule) bool {
-		return strings.Contains(strings.ToLower(rule.Name+" "+rule.Field+" "+rule.Value+" "+rule.ActionValue), opts.search)
+		return strings.Contains(strings.ToLower(service.RuleSearchText(rule)), opts.search)
 	}
 	page, total := applyList(out, opts, less, match)
 	writeListJSON(w, page, total)
@@ -325,91 +261,13 @@ func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("rule_id") != "" {
 		in.RuleID = r.URL.Query().Get("rule_id")
 	}
-
-	var ruleList []domain.Rule
-	if in.RuleID != "" {
-		rule, err := s.store.GetRule(r.Context(), in.RuleID)
-		if err != nil {
-			writeErr(w, http.StatusNotFound, err)
-			return
-		}
-		ruleList = []domain.Rule{rules.Normalize(rule)}
-	} else {
-		var err error
-		ruleList, err = s.activeRules(r.Context())
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-	}
-	txs, err := s.store.ListTransactions(r.Context())
+	result, err := s.svc.Rules.Run(r.Context(), in.RuleID, in.DryRun)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeServiceErr(w, err)
 		return
 	}
-	groups := make(map[string][]domain.Transaction)
-	order := make([]string, 0)
-	for _, tx := range txs {
-		key := tx.PairKey()
-		if _, ok := groups[key]; !ok {
-			order = append(order, key)
-		}
-		groups[key] = append(groups[key], tx)
-	}
-	type change struct {
-		GroupID    string   `json:"group_id"`
-		Before     string   `json:"before_description"`
-		After      string   `json:"after_description"`
-		CategoryID string   `json:"category_id"`
-		BudgetID   string   `json:"budget_id"`
-		TagIDs     []string `json:"tag_ids,omitempty"`
-		Cleared    bool     `json:"cleared"`
-		Reconciled bool     `json:"reconciled"`
-	}
-	changes := make([]change, 0)
-	updatedGroups := 0
-	updatedLines := 0
-	for _, key := range order {
-		lines := groups[key]
-		primary := lines[0]
-		updated := rules.Apply(primary, ruleList)
-		if !rules.Changed(primary, updated) {
-			continue
-		}
-		changes = append(changes, change{
-			GroupID: primary.GroupID, Before: primary.Description, After: updated.Description,
-			CategoryID: updated.CategoryID, BudgetID: updated.BudgetID, TagIDs: updated.TagIDs,
-			Cleared: updated.Cleared, Reconciled: updated.Reconciled,
-		})
-		if in.DryRun {
-			continue
-		}
-		changedLines := make([]domain.Transaction, 0, len(lines))
-		for _, line := range lines {
-			line.Description = updated.Description
-			line.CategoryID = updated.CategoryID
-			line.BudgetID = updated.BudgetID
-			line.Notes = updated.Notes
-			line.Cleared = updated.Cleared
-			line.Reconciled = updated.Reconciled
-			line.TagIDs = append([]string(nil), updated.TagIDs...)
-			changedLines = append(changedLines, line)
-		}
-		if err := s.store.UpdateTransactionLines(r.Context(), changedLines, true); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
-			return
-		}
-		updatedLines += len(changedLines)
-		updatedGroups++
-	}
-	if !in.DryRun && updatedGroups > 0 {
+	if !in.DryRun && result.UpdatedGroups > 0 {
 		s.audit(r, "rules.run", "rule", in.RuleID, "")
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"dry_run":        in.DryRun,
-		"matched_groups": len(changes),
-		"updated_groups": updatedGroups,
-		"updated_lines":  updatedLines,
-		"changes":        changes,
-	})
+	writeJSON(w, http.StatusOK, result)
 }

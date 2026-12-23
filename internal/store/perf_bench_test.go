@@ -102,7 +102,7 @@ func BenchmarkUpdateTransactionPair5000Pairs(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		count, err := st.UpdateTransactionPair(ctx, line.GroupID, line.PairKey(), line, true)
+		count, err := st.UpdateTransactionPair(ctx, line.GroupID, line.PairID, line, true)
 		if err != nil {
 			b.Fatal(err)
 		}

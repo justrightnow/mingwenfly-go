@@ -11,7 +11,6 @@ export interface Recurrence {
   description: string;
   category_id?: string;
   start_date: string;
-  interval_days: number;
   next_date: string;
   active: boolean;
   repeat_type: string;

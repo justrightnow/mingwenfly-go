@@ -63,7 +63,7 @@ func assertLedgerInvariant(t *testing.T, st interface {
 	// a stable pair identity, even when splits have identical fields.
 	pairCounts := map[string]int{}
 	for _, tx := range txs {
-		key := tx.GroupID + "\x00" + tx.PairKey()
+		key := tx.GroupID + "\x00" + tx.PairID
 		pairCounts[key]++
 	}
 	for key, count := range pairCounts {
@@ -552,7 +552,7 @@ func TestPropertyBudgetRolloverAndRuleFlags(t *testing.T) {
 			if w.Code != http.StatusCreated {
 				t.Fatalf("create budget: %d %s", w.Code, w.Body.String())
 			}
-			budget := propDecode[domain.BudgetLimit](t, w)
+			budget := propDecode[domain.Budget](t, w)
 			list := request(t, h, http.MethodGet, "/api/v1/budgets", "")
 			if list.Code != http.StatusOK {
 				t.Fatalf("list budgets: %d %s", list.Code, list.Body.String())
@@ -633,7 +633,7 @@ func TestPropertyReferentialCleanupAndAccountInvariants(t *testing.T) {
 			}
 			category := propDecode[domain.Category](t, catW)
 			tag := propDecode[domain.Tag](t, tagW)
-			budget := propDecode[domain.BudgetLimit](t, budgetW)
+			budget := propDecode[domain.Budget](t, budgetW)
 			group := propDecode[domain.RuleGroup](t, groupW)
 			txBody := fmt.Sprintf(`{"type":"withdrawal","source_id":%q,"target_id":%q,"amount":%q,"currency":"CNY","category_id":%q,"budget_id":%q,"tag_ids":[%q]}`,
 				wallet.ID, shop.ID, propAmount(r), category.ID, budget.ID, tag.ID)

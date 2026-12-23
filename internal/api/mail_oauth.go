@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -57,27 +56,8 @@ type mailOAuthConfigRequest struct {
 	RedirectURL  string `json:"redirect_url"`
 }
 
-// applyStoredMailOAuthConfig overlays credentials saved through the API on top
-// of the startup environment configuration.
 func (s *Server) applyStoredMailOAuthConfig(ctx context.Context) {
-	if s.mailOAuth == nil || s.store == nil {
-		return
-	}
-	configs, err := s.store.ListMailOAuthConfigs(ctx)
-	if err != nil || len(configs) == 0 {
-		return
-	}
-	cipher, err := s.mailCipher()
-	if err != nil {
-		return
-	}
-	for _, cfg := range configs {
-		secret, err := cipher.Decrypt(cfg.ClientSecretCipher)
-		if err != nil {
-			continue
-		}
-		s.mailOAuth.UpdateProviderCredentials(cfg.Provider, cfg.ClientID, secret, cfg.RedirectURL)
-	}
+	s.svc.ApplyStoredMailOAuthConfig(ctx)
 }
 
 func (s *Server) mailOAuthProvidersPayload(r *http.Request) map[string]any {
@@ -448,51 +428,5 @@ func (s *Server) disconnectMailOAuth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) mailOAuthAccessToken(ctx context.Context, account *domain.MailAccount) (string, error) {
-	s.applyStoredMailOAuthConfig(ctx)
-	if s.mailOAuth == nil || !isMailOAuthProvider(account.Provider) {
-		return "", errors.New("OAuth 邮箱客户端未初始化")
-	}
-	cipher, err := s.mailCipher()
-	if err != nil {
-		return "", err
-	}
-	now := time.Now().UTC()
-	if account.OAuthAccessCipher != "" && account.OAuthExpiresAt != nil &&
-		now.Before(account.OAuthExpiresAt.Add(-time.Minute)) {
-		if access, err := cipher.Decrypt(account.OAuthAccessCipher); err == nil && strings.TrimSpace(access) != "" {
-			return access, nil
-		}
-	}
-	refresh, err := cipher.Decrypt(account.OAuthRefreshCipher)
-	if err != nil || strings.TrimSpace(refresh) == "" {
-		return "", errors.New("OAuth 授权已失效，请重新授权该邮箱")
-	}
-	token, err := s.mailOAuth.Refresh(ctx, account.Provider, refresh)
-	if err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(token.RefreshToken) == "" {
-		token.RefreshToken = refresh
-	}
-	accessCipher, err := cipher.Encrypt(token.AccessToken)
-	if err != nil {
-		return "", err
-	}
-	refreshCipher, err := cipher.Encrypt(token.RefreshToken)
-	if err != nil {
-		return "", err
-	}
-	expiresAt := token.ExpiresAt(now)
-	scope := token.Scope
-	if scope == "" {
-		scope = account.OAuthScope
-	}
-	if err := s.store.UpdateMailAccountOAuth(ctx, account.ID, accessCipher, refreshCipher, &expiresAt, scope); err != nil {
-		return "", fmt.Errorf("保存刷新后的 OAuth 令牌失败: %w", err)
-	}
-	account.OAuthAccessCipher = accessCipher
-	account.OAuthRefreshCipher = refreshCipher
-	account.OAuthExpiresAt = &expiresAt
-	account.OAuthScope = scope
-	return token.AccessToken, nil
+	return s.svc.MailOAuthAccessToken(ctx, account)
 }

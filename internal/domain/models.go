@@ -1,9 +1,6 @@
 package domain
 
-import (
-	"strings"
-	"time"
-)
+import "time"
 
 // AccountType represents the primary account classes used by Firefly III.
 type AccountType string
@@ -75,8 +72,8 @@ type Tag struct {
 	Name string `json:"name"`
 }
 
-// BudgetLimit defines a spending cap for a date range.
-type BudgetLimit struct {
+// Budget defines a spending cap for a date range.
+type Budget struct {
 	ID               string    `json:"id"`
 	Name             string    `json:"name"`
 	Amount           string    `json:"amount"`
@@ -104,17 +101,9 @@ type RuleAction struct {
 }
 
 // Rule automatically changes a transaction field when its triggers match.
-// Field/Operator/Value and ActionField/ActionValue are the deprecated legacy
-// single trigger/action representation mirrored from the first entry in
-// Triggers/Actions; new clients should send Triggers/Actions only.
 type Rule struct {
 	ID             string        `json:"id"`
 	Name           string        `json:"name"`
-	Field          string        `json:"field"`
-	Operator       string        `json:"operator"`
-	Value          string        `json:"value"`
-	ActionField    string        `json:"action_field"`
-	ActionValue    string        `json:"action_value"`
 	Enabled        bool          `json:"enabled"`
 	Priority       int           `json:"priority"`
 	RuleGroupID    string        `json:"rule_group_id,omitempty"`
@@ -124,8 +113,7 @@ type Rule struct {
 	Actions        []RuleAction  `json:"actions,omitempty"`
 }
 
-// Recurrence is a scheduled transaction template. RepeatType/RepeatEvery are
-// authoritative; IntervalDays is deprecated and mirrors RepeatEvery for n_days.
+// Recurrence is a scheduled transaction template.
 type Recurrence struct {
 	ID                   string          `json:"id"`
 	Name                 string          `json:"name"`
@@ -137,7 +125,6 @@ type Recurrence struct {
 	Description          string          `json:"description"`
 	CategoryID           string          `json:"category_id,omitempty"`
 	StartDate            time.Time       `json:"start_date"`
-	IntervalDays         int             `json:"interval_days"`
 	NextDate             time.Time       `json:"next_date"`
 	Active               bool            `json:"active"`
 	RepeatType           string          `json:"repeat_type"`
@@ -173,21 +160,6 @@ type Transaction struct {
 	// Deleted reports whether the journal line is soft-deleted. It is internal
 	// state and not serialized to API clients.
 	Deleted bool `json:"-"`
-}
-
-// PairKey identifies the two mirrored journal lines of one movement. Transaction
-// splits share a GroupID but have distinct PairKeys.
-func (t Transaction) PairKey() string {
-	if t.PairID != "" {
-		return "pair\x00" + t.PairID
-	}
-	// Legacy rows created before PairID existed fall back to the movement
-	// fields. Identical splits in the same group remain indistinguishable only
-	// for those historical rows.
-	return strings.Join([]string{
-		t.GroupID, string(t.Type), t.SourceID, t.TargetID,
-		t.Amount.Amount.String(), t.Amount.Currency, t.CategoryID, t.BudgetID, t.Description, t.Notes,
-	}, "\x00")
 }
 
 // TransactionLink relates two transactions (refund, related, duplicate, ...).

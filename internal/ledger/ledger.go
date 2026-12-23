@@ -3,6 +3,7 @@ package ledger
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -73,6 +74,27 @@ type pairRep struct {
 	pairs int
 }
 
+func sameJournalLine(a, b domain.Transaction) bool {
+	return a.GroupID == b.GroupID &&
+		a.PairID == b.PairID &&
+		a.Type == b.Type &&
+		a.SourceID == b.SourceID &&
+		a.TargetID == b.TargetID &&
+		a.Amount.Currency == b.Amount.Currency &&
+		a.Amount.Amount.Equal(b.Amount.Amount) &&
+		a.Description == b.Description &&
+		a.Date.Equal(b.Date) &&
+		a.CategoryID == b.CategoryID &&
+		a.BudgetID == b.BudgetID &&
+		a.ExternalID == b.ExternalID &&
+		a.Notes == b.Notes &&
+		a.PiggyBankID == b.PiggyBankID &&
+		a.Cleared == b.Cleared &&
+		a.Reconciled == b.Reconciled &&
+		a.RecurrenceID == b.RecurrenceID &&
+		slices.Equal(a.TagIDs, b.TagIDs)
+}
+
 // groupPairs groups identical mirrored journal lines. A normal transaction has
 // two identical lines; a split transaction has two identical lines per split.
 func groupPairs(lines []domain.Transaction) ([]pairRep, bool) {
@@ -83,8 +105,12 @@ func groupPairs(lines []domain.Transaction) ([]pairRep, bool) {
 	order := make([]string, 0, len(lines))
 	reps := make(map[string]domain.Transaction, len(lines))
 	for _, line := range lines {
-		key := line.PairKey()
-		if _, ok := counts[key]; !ok {
+		key := line.PairID
+		if rep, ok := reps[key]; ok {
+			if !sameJournalLine(rep, line) {
+				return nil, false
+			}
+		} else {
 			order = append(order, key)
 			reps[key] = line
 		}

@@ -605,7 +605,7 @@ func TestReferentialCleanupOnDeletesAndRuleGroupPartialUpdate(t *testing.T) {
 		t.Fatalf("create tag: %d %s", tag.Code, tag.Body.String())
 	}
 	budget := request(t, h, http.MethodPost, "/api/v1/budgets", `{"name":"monthly","amount":"100.00","currency":"CNY"}`)
-	var budgetObj domain.BudgetLimit
+	var budgetObj domain.Budget
 	if budget.Code != http.StatusCreated || json.Unmarshal(budget.Body.Bytes(), &budgetObj) != nil {
 		t.Fatalf("create budget: %d %s", budget.Code, budget.Body.String())
 	}

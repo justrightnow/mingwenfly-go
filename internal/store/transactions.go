@@ -102,7 +102,7 @@ func uniquePairLines(lines []domain.Transaction) []domain.Transaction {
 	seen := make(map[string]bool, len(lines)/2)
 	out := make([]domain.Transaction, 0, len(lines)/2)
 	for _, line := range lines {
-		key := line.PairKey()
+		key := line.PairID
 		if seen[key] {
 			continue
 		}
@@ -413,10 +413,10 @@ func (s *Store) ReplaceTransactionTags(ctx context.Context, txID string, tagIDs 
 }
 
 // UpdateTransactionPair updates both mirrored lines of one movement pair
-// atomically. oldPairKey is computed from the line before mutation so a pair
+// atomically. pairID is computed from the line before mutation so a pair
 // whose metadata changes can still be located. It returns the number of lines
 // updated (2 for a normal pair).
-func (s *Store) UpdateTransactionPair(ctx context.Context, groupID, oldPairKey string, updated domain.Transaction, replaceTags bool) (int, error) {
+func (s *Store) UpdateTransactionPair(ctx context.Context, groupID, pairID string, updated domain.Transaction, replaceTags bool) (int, error) {
 	count := 0
 	err := s.withTx(ctx, func(tx *Store) error {
 		all, err := tx.queryTransactions(ctx, `group_id=? AND owner_id=? AND deleted_at IS NULL`, groupID, s.owner(ctx))
@@ -424,7 +424,7 @@ func (s *Store) UpdateTransactionPair(ctx context.Context, groupID, oldPairKey s
 			return err
 		}
 		for _, line := range all {
-			if line.PairKey() != oldPairKey {
+			if line.PairID != pairID {
 				continue
 			}
 			line.Description, line.CategoryID, line.BudgetID = updated.Description, updated.CategoryID, updated.BudgetID

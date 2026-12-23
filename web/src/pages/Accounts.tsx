@@ -9,6 +9,7 @@ import {
   formatMoney,
   formatNumber,
 } from '../format';
+import { usePageStatus } from '../features/usePageStatus';
 import {
   Button,
   EmptyState,
@@ -45,8 +46,7 @@ export function AccountsPage() {
   const [searchParams] = useSearchParams();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const { error, setError, notice, setNotice } = usePageStatus();
   const [filter, setFilter] = useState<AccountType | 'all'>('all');
 
   const [formOpen, setFormOpen] = useState(() => searchParams.get('new') === '1');

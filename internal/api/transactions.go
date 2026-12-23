@@ -1,270 +1,23 @@
 package api
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
-	"github.com/justrightnow/mingwenfly-go/internal/ledger"
-	"github.com/justrightnow/mingwenfly-go/internal/rules"
+	"github.com/justrightnow/mingwenfly-go/internal/service"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
-	"github.com/shopspring/decimal"
 )
 
-type transactionSplitRequest struct {
-	SourceID    string   `json:"source_id"`
-	TargetID    string   `json:"target_id"`
-	Amount      string   `json:"amount"`
-	Currency    string   `json:"currency"`
-	Description string   `json:"description"`
-	CategoryID  string   `json:"category_id"`
-	BudgetID    string   `json:"budget_id"`
-	Notes       string   `json:"notes"`
-	TagIDs      []string `json:"tag_ids"`
-}
-
-type createTransactionRequest struct {
-	Type         domain.TransactionType    `json:"type"`
-	SourceID     string                    `json:"source_id"`
-	TargetID     string                    `json:"target_id"`
-	Amount       string                    `json:"amount"`
-	Currency     string                    `json:"currency"`
-	Description  string                    `json:"description"`
-	Date         string                    `json:"date"`
-	CategoryID   string                    `json:"category_id"`
-	BudgetID     string                    `json:"budget_id"`
-	TagIDs       []string                  `json:"tag_ids"`
-	ExternalID   string                    `json:"external_id"`
-	Notes        string                    `json:"notes"`
-	PiggyBankID  string                    `json:"piggy_bank_id"`
-	Cleared      bool                      `json:"cleared"`
-	Reconciled   bool                      `json:"reconciled"`
-	RecurrenceID string                    `json:"recurrence_id"`
-	Splits       []transactionSplitRequest `json:"splits"`
-}
-
-type transactionResult struct {
-	Transactions []domain.Transaction
-	GroupID      string
-}
-
-type splitSpec struct {
-	SourceID    string
-	TargetID    string
-	Amount      domain.Money
-	Description string
-	CategoryID  string
-	BudgetID    string
-	Notes       string
-	TagIDs      []string
-}
-
-type preparedTransaction struct {
-	groupID   string
-	lines     []domain.Transaction
-	deltas    map[string]decimal.Decimal
-	specs     int
-	total     decimal.Decimal
-	budgetIDs map[string]bool
-}
-
-// prepareTransaction validates a request, applies active rules, and builds the
-// journal lines and net balance deltas without writing anything. Callers then
-// persist the prepared batch atomically (or together with a recurrence update).
-func (s *Server) prepareTransaction(ctx context.Context, in createTransactionRequest) (preparedTransaction, int, error) {
-	if !in.Type.Valid() {
-		return preparedTransaction{}, http.StatusBadRequest, errors.New("invalid transaction type")
-	}
-	date := time.Now().UTC()
-	var err error
-	if in.Date != "" {
-		date, err = time.Parse(time.RFC3339, in.Date)
-		if err != nil {
-			return preparedTransaction{}, http.StatusBadRequest, fmt.Errorf("invalid date: %w", err)
-		}
-	}
-	if len(in.Splits) == 1 {
-		return preparedTransaction{}, http.StatusBadRequest, errors.New("splits must contain at least 2 entries")
-	}
-	specs := make([]splitSpec, 0, max(1, len(in.Splits)))
-	if len(in.Splits) >= 2 {
-		for i, sp := range in.Splits {
-			sourceID := strings.TrimSpace(sp.SourceID)
-			if sourceID == "" {
-				sourceID = in.SourceID
-			}
-			targetID := strings.TrimSpace(sp.TargetID)
-			if targetID == "" {
-				targetID = in.TargetID
-			}
-			amount := strings.TrimSpace(sp.Amount)
-			if amount == "" {
-				return preparedTransaction{}, http.StatusBadRequest, fmt.Errorf("split %d: amount is required", i+1)
-			}
-			currency := sp.Currency
-			if currency == "" {
-				currency = in.Currency
-			}
-			money, err := domain.NewMoney(amount, currency)
-			if err != nil {
-				return preparedTransaction{}, http.StatusBadRequest, fmt.Errorf("split %d: %w", i+1, err)
-			}
-			description := sp.Description
-			if description == "" {
-				description = in.Description
-			}
-			categoryID := sp.CategoryID
-			if categoryID == "" {
-				categoryID = in.CategoryID
-			}
-			budgetID := sp.BudgetID
-			if budgetID == "" {
-				budgetID = in.BudgetID
-			}
-			notes := sp.Notes
-			if notes == "" {
-				notes = in.Notes
-			}
-			tagIDs := sp.TagIDs
-			if tagIDs == nil {
-				tagIDs = in.TagIDs
-			}
-			specs = append(specs, splitSpec{
-				SourceID: sourceID, TargetID: targetID, Amount: money,
-				Description: description, CategoryID: categoryID, BudgetID: budgetID,
-				Notes: notes, TagIDs: tagIDs,
-			})
-		}
-	} else {
-		money, err := domain.NewMoney(in.Amount, in.Currency)
-		if err != nil {
-			return preparedTransaction{}, http.StatusBadRequest, err
-		}
-		specs = append(specs, splitSpec{
-			SourceID: in.SourceID, TargetID: in.TargetID, Amount: money,
-			Description: in.Description, CategoryID: in.CategoryID, BudgetID: in.BudgetID,
-			Notes: in.Notes, TagIDs: in.TagIDs,
-		})
-	}
-
-	groupID := uuid.NewString()
-	now := time.Now().UTC()
-	ruleList, _ := s.activeRules(ctx)
-	lines := make([]domain.Transaction, 0, len(specs)*2)
-	deltas := make(map[string]decimal.Decimal, len(specs)*2)
-	budgetIDs := make(map[string]bool)
-	total := decimal.Zero
-	for i, sp := range specs {
-		src, err := s.store.GetAccount(ctx, sp.SourceID)
-		if err != nil {
-			return preparedTransaction{}, http.StatusBadRequest, errors.New("source account not found")
-		}
-		target, err := s.store.GetAccount(ctx, sp.TargetID)
-		if err != nil {
-			return preparedTransaction{}, http.StatusBadRequest, errors.New("target account not found")
-		}
-		if err := ledger.ValidateMovement(in.Type, src, target, sp.Amount.Amount, sp.Amount.Currency); err != nil {
-			if len(specs) > 1 {
-				return preparedTransaction{}, http.StatusBadRequest, fmt.Errorf("split %d: %w", i+1, err)
-			}
-			return preparedTransaction{}, http.StatusBadRequest, err
-		}
-		pairID := uuid.NewString()
-		left := domain.Transaction{
-			ID: uuid.NewString(), GroupID: groupID, PairID: pairID, Type: in.Type, SourceID: sp.SourceID, TargetID: sp.TargetID,
-			Amount: sp.Amount, Description: sp.Description, Date: date, CategoryID: sp.CategoryID,
-			BudgetID: sp.BudgetID, TagIDs: sp.TagIDs, ExternalID: in.ExternalID, Notes: sp.Notes,
-			PiggyBankID: in.PiggyBankID, Cleared: in.Cleared, Reconciled: in.Reconciled, RecurrenceID: in.RecurrenceID, CreatedAt: now,
-		}
-		left = rules.Apply(left, ruleList)
-		right := left
-		right.ID = uuid.NewString()
-		right.TagIDs = append([]string(nil), left.TagIDs...)
-		lines = append(lines, left, right)
-
-		sourceDelta, targetDelta, ok := ledger.Deltas(in.Type, sp.Amount.Amount)
-		if !ok {
-			return preparedTransaction{}, http.StatusBadRequest, errors.New("invalid transaction type")
-		}
-		deltas[sp.SourceID] = deltas[sp.SourceID].Add(sourceDelta)
-		deltas[sp.TargetID] = deltas[sp.TargetID].Add(targetDelta)
-		total = total.Add(sp.Amount.Amount)
-		if left.Type == domain.TxWithdrawal && left.BudgetID != "" {
-			budgetIDs[left.BudgetID] = true
-		}
-	}
-	return preparedTransaction{groupID: groupID, lines: lines, deltas: deltas, specs: len(specs), total: total, budgetIDs: budgetIDs}, http.StatusCreated, nil
-}
-
-// emitTransactionCreated performs post-commit side effects shared by direct
-// transactions and recurrence execution.
-func (s *Server) emitTransactionCreated(ctx context.Context, prep preparedTransaction) {
-	first := prep.lines[0]
-	eventAmount := first.Amount.String()
-	if prep.specs > 1 {
-		eventAmount = prep.total.StringFixed(2)
-	}
-	s.dispatchEvent(ctx, "transaction.created", map[string]any{
-		"group_id":    prep.groupID,
-		"type":        string(first.Type),
-		"source_id":   first.SourceID,
-		"target_id":   first.TargetID,
-		"amount":      eventAmount,
-		"currency":    first.Amount.Currency,
-		"description": first.Description,
-		"date":        first.Date.Format(time.RFC3339),
-		"category_id": first.CategoryID,
-		"budget_id":   first.BudgetID,
-		"splits":      prep.specs,
-	})
-	if len(prep.budgetIDs) == 0 {
-		return
-	}
-	if txs, err := s.store.ListTransactions(ctx); err == nil {
-		for budgetID := range prep.budgetIDs {
-			budget, err := s.store.GetBudget(ctx, budgetID)
-			if err != nil {
-				continue
-			}
-			budget = s.rolloverBudget(ctx, budget)
-			usage := computeBudgetUsage(budget, txs, budget.StartDate, budget.EndDate)
-			if !usage.OverBudget {
-				continue
-			}
-			message := fmt.Sprintf("Budget %q spent %s of %s (%.1f%%)", budget.Name, usage.Spent, budget.Amount, usage.Percent)
-			s.createNotification(ctx, "Budget exceeded: "+budget.Name, message, "warning")
-			s.dispatchEvent(ctx, "budget.over_budget", map[string]any{
-				"budget_id": budget.ID, "name": budget.Name, "amount": budget.Amount,
-				"spent": usage.Spent, "remaining": usage.Remaining, "percent": usage.Percent,
-			})
-		}
-	}
-}
-
-// createTransactionInternal is shared by the API, CSV import, and recurrences
-// so every path applies the same validation, rules, and balance updates.
-// Requests with splits create one balanced journal pair per split inside a
-// single transaction group.
-func (s *Server) createTransactionInternal(ctx context.Context, in createTransactionRequest) (transactionResult, int, error) {
-	prep, status, err := s.prepareTransaction(ctx, in)
-	if err != nil {
-		return transactionResult{}, status, err
-	}
-	if err := s.store.CreateTransactionsWithBalances(ctx, prep.lines, prep.deltas); err != nil {
-		return transactionResult{}, http.StatusInternalServerError, err
-	}
-	s.emitTransactionCreated(ctx, prep)
-	return transactionResult{Transactions: prep.lines, GroupID: prep.groupID}, http.StatusCreated, nil
-}
+type createTransactionRequest = service.CreateTransactionRequest
+type transactionResult = service.TransactionResult
+type transactionUpdateRequest = service.TransactionUpdateRequest
 
 func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
 	var in createTransactionRequest
@@ -272,102 +25,40 @@ func (s *Server) createTransaction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	result, status, err := s.createTransactionInternal(r.Context(), in)
+	result, err := s.svc.Transactions.CreateTransaction(r.Context(), in)
 	if err != nil {
-		writeErr(w, status, err)
+		writeServiceErr(w, err)
 		return
 	}
 	s.audit(r, "transaction.created", "transaction_group", result.GroupID, in.Description)
-	writeJSON(w, status, result.Transactions)
+	writeJSON(w, http.StatusCreated, result.Transactions)
 }
 
 func (s *Server) getTransaction(w http.ResponseWriter, r *http.Request) {
-	tx, err := s.store.GetTransaction(r.Context(), chi.URLParam(r, "id"))
-	if err != nil || tx.Deleted {
-		writeErr(w, http.StatusNotFound, errors.New("transaction not found"))
+	tx, err := s.svc.Transactions.GetTransaction(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		writeServiceErr(w, err)
 		return
-	}
-	if links, err := s.store.ListTransactionLinks(r.Context(), tx.ID, ""); err == nil {
-		tx.Links = links
 	}
 	writeJSON(w, http.StatusOK, tx)
 }
 
-type transactionUpdateRequest struct {
-	Description *string   `json:"description"`
-	CategoryID  *string   `json:"category_id"`
-	BudgetID    *string   `json:"budget_id"`
-	Notes       *string   `json:"notes"`
-	Cleared     *bool     `json:"cleared"`
-	Reconciled  *bool     `json:"reconciled"`
-	TagIDs      *[]string `json:"tag_ids"`
-}
-
 func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
-	tx, err := s.store.GetTransaction(r.Context(), chi.URLParam(r, "id"))
-	if err != nil || tx.Deleted {
-		writeErr(w, http.StatusNotFound, errors.New("transaction not found"))
-		return
-	}
-	oldPairKey := tx.PairKey()
 	var in transactionUpdateRequest
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if in.Description != nil {
-		tx.Description = *in.Description
-	}
-	if in.CategoryID != nil {
-		tx.CategoryID = *in.CategoryID
-	}
-	if in.BudgetID != nil {
-		tx.BudgetID = *in.BudgetID
-	}
-	if in.Notes != nil {
-		tx.Notes = *in.Notes
-	}
-	if in.Cleared != nil {
-		tx.Cleared = *in.Cleared
-	}
-	if in.Reconciled != nil {
-		tx.Reconciled = *in.Reconciled
-		if tx.Reconciled && in.Cleared == nil {
-			tx.Cleared = true
-		}
-	}
-	if in.TagIDs != nil {
-		tx.TagIDs = *in.TagIDs
-	}
-	// Update the selected movement pair (both mirrored lines) atomically.
-	// Other splits in the same group keep their own metadata.
-	count, err := s.store.UpdateTransactionPair(r.Context(), tx.GroupID, oldPairKey, tx, in.TagIDs != nil)
+	updated, err := s.svc.Transactions.UpdateTransaction(r.Context(), chi.URLParam(r, "id"), in)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeServiceErr(w, err)
 		return
-	}
-	if count == 0 {
-		writeErr(w, http.StatusNotFound, errors.New("transaction not found"))
-		return
-	}
-	updated, err := s.store.GetTransaction(r.Context(), tx.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	if links, err := s.store.ListTransactionLinks(r.Context(), updated.ID, ""); err == nil {
-		updated.Links = links
 	}
 	s.audit(r, "transaction.updated", "transaction_group", updated.GroupID, updated.Description)
 	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) reconcileTransaction(w http.ResponseWriter, r *http.Request) {
-	tx, err := s.store.GetTransaction(r.Context(), chi.URLParam(r, "id"))
-	if err != nil || tx.Deleted {
-		writeErr(w, http.StatusNotFound, errors.New("transaction not found"))
-		return
-	}
 	var in struct {
 		Reconciled *bool `json:"reconciled"`
 		Cleared    *bool `json:"cleared"`
@@ -375,25 +66,10 @@ func (s *Server) reconcileTransaction(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&in)
 	}
-	reconciled := true
-	if in.Reconciled != nil {
-		reconciled = *in.Reconciled
-	}
-	cleared := reconciled
-	if in.Cleared != nil {
-		cleared = *in.Cleared
-	}
-	if err := s.store.SetTransactionReconciled(r.Context(), tx.ID, reconciled, cleared); err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	updated, err := s.store.GetTransaction(r.Context(), tx.ID)
+	updated, err := s.svc.Transactions.ReconcileTransaction(r.Context(), chi.URLParam(r, "id"), in.Reconciled, in.Cleared)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeServiceErr(w, err)
 		return
-	}
-	if links, err := s.store.ListTransactionLinks(r.Context(), updated.ID, ""); err == nil {
-		updated.Links = links
 	}
 	s.audit(r, "transaction.reconciled", "transaction_group", updated.GroupID, updated.Description)
 	writeJSON(w, http.StatusOK, updated)
@@ -435,8 +111,6 @@ func (s *Server) listDeletedTransactions(w http.ResponseWriter, r *http.Request)
 func (s *Server) listTransactions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	opts := parseListOptions(q)
-	// SQLite lower() only folds ASCII. Keep exact Go lowercasing semantics for
-	// non-ASCII search terms by using the in-memory path in that rare case.
 	if !isASCII(opts.search) {
 		s.listTransactionsInMemory(w, r, opts)
 		return

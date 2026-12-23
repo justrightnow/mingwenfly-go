@@ -115,7 +115,7 @@ type Usage struct {
 
 // ComputeUsage sums matching withdrawal movements in the budget currency and
 // date window, counting each pair once.
-func ComputeUsage(b domain.BudgetLimit, txs []domain.Transaction, from, to time.Time) Usage {
+func ComputeUsage(b domain.Budget, txs []domain.Transaction, from, to time.Time) Usage {
 	spent := decimal.Zero
 	count := 0
 	seen := make(map[string]bool)
@@ -129,10 +129,10 @@ func ComputeUsage(b domain.BudgetLimit, txs []domain.Transaction, from, to time.
 		if tx.Date.Before(from) || tx.Date.After(to) {
 			continue
 		}
-		if seen[tx.PairKey()] {
+		if seen[tx.PairID] {
 			continue
 		}
-		seen[tx.PairKey()] = true
+		seen[tx.PairID] = true
 		spent = spent.Add(tx.Amount.Amount)
 		count++
 	}

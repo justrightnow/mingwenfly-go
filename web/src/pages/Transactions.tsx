@@ -13,34 +13,28 @@ import {
   errorMessage,
   flowAccounts,
   formatDate,
-  formatDateTime,
   formatMoney,
   signedAmount,
   toDateInput,
   transactionTypeLabels,
 } from '../format';
-import {
-  Button,
-  EmptyState,
-  Field,
-  Input,
-  LoadingRows,
-  Modal,
-  Notice,
-  PageHeader,
-  Select,
-  TextArea,
-} from '../components/ui';
+import { Button, EmptyState, LoadingRows, Notice, PageHeader } from '../components/ui';
 import {
   type TxEditForm,
   type TxForm,
+  type TxFilters,
   type TxGroup,
-  fromLabels,
+  emptyTxFilters,
   groupTransactions,
-  toLabels,
-  txTypes,
-  typeHints,
 } from '../features/transactions/model';
+import { TransactionFilters } from '../features/transactions/TransactionFilters';
+import { usePageStatus } from '../features/usePageStatus';
+import {
+  TransactionCreateModal,
+  TransactionDeleteModal,
+  TransactionDetailModal,
+  TransactionEditModal,
+} from '../features/transactions/TransactionModals';
 
 export function TransactionsPage() {
   const [searchParams] = useSearchParams();
@@ -51,11 +45,10 @@ export function TransactionsPage() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [deleted, setDeleted] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const { error, setError, notice, setNotice } = usePageStatus();
   const [tab, setTab] = useState<'active' | 'deleted'>('active');
 
-  const [filters, setFilters] = useState(() => ({
+  const [filters, setFilters] = useState<TxFilters>(() => ({
     accountId: searchParams.get('account_id') ?? '',
     type: searchParams.get('type') ?? '',
     categoryId: searchParams.get('category_id') ?? '',
@@ -501,96 +494,15 @@ export function TransactionsPage() {
       </div>
 
       {tab === 'active' ? (
-        <section className="filters reveal" style={{ animationDelay: '140ms' }}>
-          <div className="filters__search">
-            <Input
-              value={filters.search}
-              onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-              placeholder="搜索描述、备注、金额或账户…"
-              aria-label="搜索交易"
-            />
-          </div>
-          <Select
-            value={filters.accountId}
-            onChange={(e) => setFilters({ ...filters, accountId: e.target.value })}
-            aria-label="按账户筛选"
-          >
-            <option value="">全部账户</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </Select>
-          <Select
-            value={filters.type}
-            onChange={(e) => setFilters({ ...filters, type: e.target.value })}
-            aria-label="按类型筛选"
-          >
-            <option value="">全部类型</option>
-            {txTypes.map((type) => (
-              <option key={type} value={type}>
-                {transactionTypeLabels[type]}
-              </option>
-            ))}
-          </Select>
-          <Select
-            value={filters.categoryId}
-            onChange={(e) => setFilters({ ...filters, categoryId: e.target.value })}
-            aria-label="按分类筛选"
-          >
-            <option value="">全部分类</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </Select>
-          <Select
-            value={filters.tagId}
-            onChange={(e) => setFilters({ ...filters, tagId: e.target.value })}
-            aria-label="按标签筛选"
-          >
-            <option value="">全部标签</option>
-            {tags.map((t) => (
-              <option key={t.id} value={t.id}>
-                #{t.name}
-              </option>
-            ))}
-          </Select>
-          <Input
-            type="date"
-            value={filters.dateFrom}
-            onChange={(e) => setFilters({ ...filters, dateFrom: e.target.value })}
-            aria-label="开始日期"
-          />
-          <span className="filters__dash">—</span>
-          <Input
-            type="date"
-            value={filters.dateTo}
-            onChange={(e) => setFilters({ ...filters, dateTo: e.target.value })}
-            aria-label="结束日期"
-          />
-          {hasFilters ? (
-            <Button
-              variant="quiet"
-              type="button"
-              onClick={() =>
-                setFilters({
-                  accountId: '',
-                  type: '',
-                  categoryId: '',
-                  tagId: '',
-                  dateFrom: '',
-                  dateTo: '',
-                  search: '',
-                })
-              }
-            >
-              清除
-            </Button>
-          ) : null}
-        </section>
+        <TransactionFilters
+          filters={filters}
+          onChange={setFilters}
+          onClear={() => setFilters({ ...emptyTxFilters })}
+          hasFilters={hasFilters}
+          accounts={accounts}
+          categories={categories}
+          tags={tags}
+        />
       ) : null}
 
       <section className="sheet reveal" style={{ animationDelay: '180ms' }}>
@@ -758,509 +670,75 @@ export function TransactionsPage() {
         )}
       </section>
 
-      <Modal
+      <TransactionCreateModal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        eyebrow="NEW TRANSACTION"
-        title="记一笔"
-        size="lg"
-        footer={
-          <>
-            <Button variant="quiet" type="button" onClick={() => setCreateOpen(false)}>
-              取消
-            </Button>
-            <Button type="submit" form="tx-form" loading={saving}>
-              记录交易
-            </Button>
-          </>
-        }
-      >
-        <form id="tx-form" className="form-grid" onSubmit={submitTransaction}>
-          {formError ? <Notice tone="error">{formError}</Notice> : null}
-          <div className="span-2">
-            <span className="field__label">交易类型</span>
-            <div className="segmented" role="group" aria-label="交易类型">
-              {txTypes.map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  className={`segmented__item${form.type === type ? ' segmented__item--active' : ''}`}
-                  onClick={() => setForm({ ...form, type })}
-                >
-                  {transactionTypeLabels[type]}
-                </button>
-              ))}
-            </div>
-            <span className="field__hint">{typeHints[form.type]}</span>
-          </div>
+        form={form}
+        setForm={setForm}
+        formError={formError}
+        saving={saving}
+        onSubmit={submitTransaction}
+        accounts={accounts}
+        categories={categories}
+        budgets={budgets}
+        tags={tags}
+        currencies={currencies}
+        fromOptions={fromOptions}
+        toOptions={toOptions}
+        newCategoryOpen={newCategoryOpen}
+        setNewCategoryOpen={setNewCategoryOpen}
+        newCategoryName={newCategoryName}
+        setNewCategoryName={setNewCategoryName}
+        categoryBusy={categoryBusy}
+        createCategoryInline={createCategoryInline}
+        newTagOpen={newTagOpen}
+        setNewTagOpen={setNewTagOpen}
+        newTagName={newTagName}
+        setNewTagName={setNewTagName}
+        tagBusy={tagBusy}
+        createTagInline={createTagInline}
+        toggleTag={toggleTag}
+      />
 
-          <Field label="金额">
-            <Input
-              inputMode="decimal"
-              value={form.amount}
-              onChange={(e) => setForm({ ...form, amount: e.target.value })}
-              placeholder="0.00"
-              autoFocus
-            />
-          </Field>
-          <Field label="币种" hint={fromOptions.length === 0 ? '当前币种下暂无账户' : undefined}>
-            <Select
-              value={form.currency}
-              onChange={(e) => {
-                const currency = e.target.value;
-                const fromAcc = accounts.find((a) => a.id === form.from_id);
-                const toAcc = accounts.find((a) => a.id === form.to_id);
-                setForm({
-                  ...form,
-                  currency,
-                  from_id: fromAcc?.currency === currency ? form.from_id : '',
-                  to_id: toAcc?.currency === currency ? form.to_id : '',
-                });
-              }}
-            >
-              {currencies.length === 0 ? <option value={form.currency}>{form.currency}</option> : null}
-              {currencies.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </Select>
-          </Field>
-
-          <Field label={fromLabels[form.type]}>
-            <Select
-              value={form.from_id}
-              onChange={(e) => {
-                const fromId = e.target.value;
-                setForm({
-                  ...form,
-                  from_id: fromId,
-                  to_id: form.to_id === fromId ? '' : form.to_id,
-                });
-              }}
-            >
-              <option value="">选择账户</option>
-              {fromOptions.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} · {formatMoney(a.balance, a.currency)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label={toLabels[form.type]}>
-            <Select
-              value={form.to_id}
-              onChange={(e) => setForm({ ...form, to_id: e.target.value })}
-            >
-              <option value="">选择账户</option>
-              {toOptions.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} · {formatMoney(a.balance, a.currency)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-
-          <Field label="日期">
-            <Input
-              type="date"
-              value={form.date}
-              onChange={(e) => setForm({ ...form, date: e.target.value })}
-              required
-            />
-          </Field>
-          <Field label="分类">
-            <div className="input-with-action">
-              <Select
-                value={form.category_id}
-                onChange={(e) => setForm({ ...form, category_id: e.target.value })}
-              >
-                <option value="">未分类</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
-              <button
-                type="button"
-                className="mini-btn"
-                onClick={() => setNewCategoryOpen((v) => !v)}
-                title="新增分类"
-              >
-                {newCategoryOpen ? '取消' : '＋ 新分类'}
-              </button>
-            </div>
-          </Field>
-          {newCategoryOpen ? (
-            <div className="inline-create span-2">
-              <Input
-                value={newCategoryName}
-                onChange={(e) => setNewCategoryName(e.target.value)}
-                placeholder="新分类名称"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void createCategoryInline();
-                  }
-                }}
-              />
-              <Button type="button" variant="secondary" loading={categoryBusy} onClick={createCategoryInline}>
-                添加并选择
-              </Button>
-            </div>
-          ) : null}
-
-          <Field label="预算">
-            <Select
-              value={form.budget_id}
-              onChange={(e) => setForm({ ...form, budget_id: e.target.value })}
-            >
-              <option value="">不关联预算</option>
-              {budgets.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} · {b.currency}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="标签" hint="可多选">
-            <div className="tag-picker">
-              {tags.length === 0 ? <span className="cell-sub">暂无标签</span> : null}
-              {tags.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`tag-chip tag-chip--pick${form.tag_ids.includes(t.id) ? ' tag-chip--active' : ''}`}
-                  onClick={() => setForm({ ...form, tag_ids: toggleTag(form.tag_ids, t.id) })}
-                >
-                  #{t.name}
-                </button>
-              ))}
-              <button
-                type="button"
-                className="mini-btn"
-                onClick={() => setNewTagOpen((v) => !v)}
-                title="新增标签"
-              >
-                {newTagOpen ? '取消' : '＋ 新标签'}
-              </button>
-            </div>
-          </Field>
-          {newTagOpen ? (
-            <div className="inline-create span-2">
-              <Input
-                value={newTagName}
-                onChange={(e) => setNewTagName(e.target.value)}
-                placeholder="新标签名称"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void createTagInline();
-                  }
-                }}
-              />
-              <Button type="button" variant="secondary" loading={tagBusy} onClick={createTagInline}>
-                添加并选择
-              </Button>
-            </div>
-          ) : null}
-          <Field label="描述" className="span-2">
-            <Input
-              value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="例如：午餐 · 便利店"
-            />
-          </Field>
-          <Field label="备注" className="span-2">
-            <TextArea
-              rows={2}
-              value={form.notes}
-              onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              placeholder="可选的补充信息"
-            />
-          </Field>
-          <div className="check-row span-2">
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.cleared}
-                onChange={(e) => setForm({ ...form, cleared: e.target.checked })}
-              />
-              <span>已清算</span>
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={form.reconciled}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    reconciled: e.target.checked,
-                    cleared: e.target.checked ? true : form.cleared,
-                  })
-                }
-              />
-              <span>已对账</span>
-            </label>
-          </div>
-        </form>
-      </Modal>
-
-      <Modal
-        open={Boolean(detail)}
+      <TransactionDetailModal
+        detail={detail}
         onClose={() => setDetail(null)}
-        eyebrow="TRANSACTION DETAIL"
-        title={detail?.primary.description || '交易详情'}
-        footer={
-          detail ? (
-            <>
-              <Button variant="quiet" onClick={() => setDetail(null)}>
-                关闭
-              </Button>
-              <Button variant="secondary" onClick={() => openEdit(detail)}>
-                编辑交易
-              </Button>
-              <Button
-                variant="secondary"
-                loading={reconcilingId === detail.id}
-                onClick={() => toggleReconcile(detail)}
-              >
-                {detail.primary.reconciled ? '取消对账' : '标记已对账'}
-              </Button>
-              <Button
-                variant="danger"
-                onClick={() => {
-                  setDeleting(detail);
-                  setDeleteError('');
-                }}
-              >
-                删除交易
-              </Button>
-            </>
-          ) : null
-        }
-      >
-        {detail ? (
-          <div className="detail-grid">
-            <div className="detail-amount">
-              <span className="eyebrow">AMOUNT</span>
-              <strong className="big-number">
-                {formatMoney(detail.primary.amount.amount, detail.primary.amount.currency)}
-              </strong>
-              <span className={`badge badge--tx-${detail.primary.type}`}>
-                {transactionTypeLabels[detail.primary.type]}
-              </span>
-            </div>
-            <dl className="detail-list">
-              <div>
-                <dt>日期</dt>
-                <dd className="mono">{formatDate(detail.primary.date)}</dd>
-              </div>
-              <div>
-                <dt>流向</dt>
-                <dd>
-                  {accountName(flowAccounts(detail.primary).from)} → {accountName(flowAccounts(detail.primary).to)}
-                </dd>
-              </div>
-              <div>
-                <dt>分类</dt>
-                <dd>{categoryName(detail.primary.category_id)}</dd>
-              </div>
-              <div>
-                <dt>预算</dt>
-                <dd>{budgetName(detail.primary.budget_id)}</dd>
-              </div>
-              <div>
-                <dt>标签</dt>
-                <dd>
-                  {tagNames(detail.primary.tag_ids).length > 0
-                    ? tagNames(detail.primary.tag_ids).map((name) => (
-                        <span className="tag-chip" key={name}>
-                          #{name}
-                        </span>
-                      ))
-                    : '—'}
-                </dd>
-              </div>
-              <div>
-                <dt>状态</dt>
-                <dd>
-                  {detail.primary.reconciled
-                    ? '已对账'
-                    : detail.primary.cleared
-                      ? '已清算'
-                      : '未清算'}
-                </dd>
-              </div>
-              <div>
-                <dt>备注</dt>
-                <dd>{detail.primary.notes || '—'}</dd>
-              </div>
-              {detail.primary.external_id ? (
-                <div>
-                  <dt>外部编号</dt>
-                  <dd className="mono">{detail.primary.external_id}</dd>
-                </div>
-              ) : null}
-              <div>
-                <dt>交易组</dt>
-                <dd className="mono small">{detail.primary.group_id}</dd>
-              </div>
-              <div>
-                <dt>记录时间</dt>
-                <dd className="mono">{formatDateTime(detail.primary.created_at)}</dd>
-              </div>
-            </dl>
-            <div className="journal-lines">
-              <p className="eyebrow">JOURNAL LINES / 复式分录</p>
-              {detail.lines.map((line, index) => (
-                <div className="journal-line" key={line.id}>
-                  <span className="journal-line__index">{String(index + 1).padStart(2, '0')}</span>
-                  <span className="mono small">{line.id}</span>
-                  <span className="mono">{formatMoney(line.amount.amount, line.amount.currency)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : null}
-      </Modal>
+        onEdit={openEdit}
+        reconcilingId={reconcilingId}
+        onToggleReconcile={toggleReconcile}
+        onDelete={(group) => {
+          setDeleting(group);
+          setDeleteError('');
+        }}
+        accountName={accountName}
+        categoryName={categoryName}
+        budgetName={budgetName}
+        tagNames={tagNames}
+      />
 
-      <Modal
+      <TransactionEditModal
         open={editOpen}
         onClose={() => setEditOpen(false)}
-        eyebrow="EDIT TRANSACTION"
-        title="编辑交易"
-        size="lg"
-        footer={
-          <>
-            <Button variant="quiet" type="button" onClick={() => setEditOpen(false)}>
-              取消
-            </Button>
-            <Button type="submit" form="tx-edit-form" loading={editBusy}>
-              保存修改
-            </Button>
-          </>
-        }
-      >
-        <form id="tx-edit-form" className="form-grid" onSubmit={submitEdit}>
-          {editError ? <Notice tone="error">{editError}</Notice> : null}
-          {editGroup ? (
-            <div className="span-2 edit-summary">
-              <strong>{formatMoney(editGroup.primary.amount.amount, editGroup.primary.amount.currency)}</strong>
-              <span className="cell-sub">
-                {accountName(flowAccounts(editGroup.primary).from)} →{' '}
-                {accountName(flowAccounts(editGroup.primary).to)} · {formatDate(editGroup.primary.date)}
-              </span>
-            </div>
-          ) : null}
-          <Field label="描述" className="span-2">
-            <Input
-              value={editForm.description}
-              onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-              placeholder="交易描述"
-            />
-          </Field>
-          <Field label="分类">
-            <Select
-              value={editForm.category_id}
-              onChange={(e) => setEditForm({ ...editForm, category_id: e.target.value })}
-            >
-              <option value="">未分类</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="预算">
-            <Select
-              value={editForm.budget_id}
-              onChange={(e) => setEditForm({ ...editForm, budget_id: e.target.value })}
-            >
-              <option value="">不关联预算</option>
-              {budgets.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} · {b.currency}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="标签" className="span-2" hint="可多选">
-            <div className="tag-picker">
-              {tags.length === 0 ? <span className="cell-sub">暂无标签</span> : null}
-              {tags.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={`tag-chip tag-chip--pick${editForm.tag_ids.includes(t.id) ? ' tag-chip--active' : ''}`}
-                  onClick={() =>
-                    setEditForm({ ...editForm, tag_ids: toggleTag(editForm.tag_ids, t.id) })
-                  }
-                >
-                  #{t.name}
-                </button>
-              ))}
-            </div>
-          </Field>
-          <Field label="备注" className="span-2">
-            <TextArea
-              rows={2}
-              value={editForm.notes}
-              onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
-              placeholder="可选的补充信息"
-            />
-          </Field>
-          <div className="check-row span-2">
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={editForm.cleared}
-                onChange={(e) => setEditForm({ ...editForm, cleared: e.target.checked })}
-              />
-              <span>已清算</span>
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={editForm.reconciled}
-                onChange={(e) =>
-                  setEditForm({
-                    ...editForm,
-                    reconciled: e.target.checked,
-                    cleared: e.target.checked ? true : editForm.cleared,
-                  })
-                }
-              />
-              <span>已对账</span>
-            </label>
-          </div>
-        </form>
-      </Modal>
+        editGroup={editGroup}
+        editForm={editForm}
+        setEditForm={setEditForm}
+        editError={editError}
+        editBusy={editBusy}
+        onSubmit={submitEdit}
+        categories={categories}
+        budgets={budgets}
+        tags={tags}
+        accountName={accountName}
+        toggleTag={toggleTag}
+      />
 
-      <Modal
-        open={Boolean(deleting)}
+      <TransactionDeleteModal
+        deleting={deleting}
         onClose={() => setDeleting(null)}
-        eyebrow="DELETE TRANSACTION"
-        title="删除这笔交易？"
-        size="sm"
-        footer={
-          <>
-            <Button variant="quiet" onClick={() => setDeleting(null)}>
-              取消
-            </Button>
-            <Button variant="danger" onClick={confirmDelete} loading={deleteBusy}>
-              确认删除
-            </Button>
-          </>
-        }
-      >
-        {deleteError ? <Notice tone="error">{deleteError}</Notice> : null}
-        <p className="confirm-text">
-          交易将移入回收站，相关账户余额会自动回退。之后可以在回收站中恢复这笔交易。
-        </p>
-      </Modal>
+        onConfirm={confirmDelete}
+        busy={deleteBusy}
+        error={deleteError}
+      />
     </div>
   );
 }

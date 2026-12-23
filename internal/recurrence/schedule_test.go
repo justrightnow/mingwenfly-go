@@ -46,10 +46,8 @@ func TestNextDateNDaysUsesRepeatEvery(t *testing.T) {
 	if got := NextDate(baseRecurrence(RepeatNDays, 7, from), from); !got.Equal(from.AddDate(0, 0, 7)) {
 		t.Fatalf("n_days every 7: got %s", got)
 	}
-	legacy := baseRecurrence(RepeatNDays, 0, from)
-	legacy.IntervalDays = 30
-	if got := NextDate(legacy, from); !got.Equal(from.AddDate(0, 0, 30)) {
-		t.Fatalf("legacy interval_days 30: got %s", got)
+	if got := NextDate(baseRecurrence(RepeatNDays, 0, from), from); !got.Equal(from.AddDate(0, 0, 1)) {
+		t.Fatalf("n_days default every 1: got %s", got)
 	}
 }
 

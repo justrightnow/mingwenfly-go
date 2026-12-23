@@ -40,19 +40,19 @@ func (s *Store) CreateRule(ctx context.Context, r domain.Rule) (domain.Rule, err
 		r.Priority = 100
 	}
 	triggers, actions := ruleJSON(r)
-	err := s.exec(ctx, `INSERT INTO rules(id,owner_id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		r.ID, s.owner(ctx), r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority,
+	err := s.exec(ctx, `INSERT INTO rules(id,owner_id,name,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		r.ID, s.owner(ctx), r.Name, r.Enabled, r.Priority,
 		nullString(r.RuleGroupID), r.StopProcessing, r.AnyTrigger, triggers, actions)
 	return r, err
 }
 
 func (s *Store) GetRule(ctx context.Context, id string) (domain.Rule, error) {
-	row := s.queryRow(ctx, `SELECT id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json FROM rules WHERE id=? AND owner_id=?`, id, s.owner(ctx))
+	row := s.queryRow(ctx, `SELECT id,name,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json FROM rules WHERE id=? AND owner_id=?`, id, s.owner(ctx))
 	var r domain.Rule
 	var enabled, stop, any int
 	var group sql.NullString
 	var triggers, actions string
-	if err := row.Scan(&r.ID, &r.Name, &r.Field, &r.Operator, &r.Value, &r.ActionField, &r.ActionValue, &enabled, &r.Priority, &group, &stop, &any, &triggers, &actions); err != nil {
+	if err := row.Scan(&r.ID, &r.Name, &enabled, &r.Priority, &group, &stop, &any, &triggers, &actions); err != nil {
 		return domain.Rule{}, err
 	}
 	r.Enabled = enabled != 0
@@ -64,7 +64,7 @@ func (s *Store) GetRule(ctx context.Context, id string) (domain.Rule, error) {
 }
 
 func (s *Store) ListRules(ctx context.Context) ([]domain.Rule, error) {
-	rows, err := s.query(ctx, `SELECT id,name,field,operator,value,action_field,action_value,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json FROM rules WHERE owner_id=? ORDER BY priority,id`, s.owner(ctx))
+	rows, err := s.query(ctx, `SELECT id,name,enabled,priority,rule_group_id,stop_processing,any_trigger,triggers_json,actions_json FROM rules WHERE owner_id=? ORDER BY priority,id`, s.owner(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (s *Store) ListRules(ctx context.Context) ([]domain.Rule, error) {
 		var enabled, stop, any int
 		var group sql.NullString
 		var triggers, actions string
-		if err := rows.Scan(&r.ID, &r.Name, &r.Field, &r.Operator, &r.Value, &r.ActionField, &r.ActionValue, &enabled, &r.Priority, &group, &stop, &any, &triggers, &actions); err != nil {
+		if err := rows.Scan(&r.ID, &r.Name, &enabled, &r.Priority, &group, &stop, &any, &triggers, &actions); err != nil {
 			return nil, err
 		}
 		r.Enabled = enabled != 0
@@ -93,8 +93,8 @@ func (s *Store) UpdateRule(ctx context.Context, r domain.Rule) (domain.Rule, err
 		r.Priority = 100
 	}
 	triggers, actions := ruleJSON(r)
-	err := s.exec(ctx, `UPDATE rules SET name=?,field=?,operator=?,value=?,action_field=?,action_value=?,enabled=?,priority=?,rule_group_id=?,stop_processing=?,any_trigger=?,triggers_json=?,actions_json=? WHERE id=? AND owner_id=?`,
-		r.Name, r.Field, r.Operator, r.Value, r.ActionField, r.ActionValue, r.Enabled, r.Priority,
+	err := s.exec(ctx, `UPDATE rules SET name=?,enabled=?,priority=?,rule_group_id=?,stop_processing=?,any_trigger=?,triggers_json=?,actions_json=? WHERE id=? AND owner_id=?`,
+		r.Name, r.Enabled, r.Priority,
 		nullString(r.RuleGroupID), r.StopProcessing, r.AnyTrigger, triggers, actions, r.ID, s.owner(ctx))
 	return r, err
 }

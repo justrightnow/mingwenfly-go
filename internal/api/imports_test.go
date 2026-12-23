@@ -181,7 +181,7 @@ func TestImportWorkbenchSuspectedCrossChannelDuplicate(t *testing.T) {
 	card, _ := st.CreateAccount(ctx, domain.Account{Name: "信用卡", Type: domain.AccountCreditCard, Currency: "CNY", IncludeNetWorth: true, Active: true})
 	expense, _ := st.CreateAccount(ctx, domain.Account{Name: "日常支出", Type: domain.AccountExpense, Currency: "CNY", Active: true})
 	// Existing credit-card purchase on 2026-03-05 for 88.00.
-	_, _, err := s.createTransactionInternal(ctx, createTransactionRequest{
+	_, err := s.svc.Transactions.CreateTransaction(ctx, createTransactionRequest{
 		Type: domain.TxWithdrawal, SourceID: card.ID, TargetID: expense.ID, Amount: "88.00",
 		Currency: "CNY", Description: "晚餐", Date: "2026-03-05T00:00:00Z",
 	})

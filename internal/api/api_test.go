@@ -100,7 +100,9 @@ func TestCSVImportBalancesOnceAndAppliesRule(t *testing.T) {
 	s, st := newTestServer(t)
 	src := createTestAccount(t, st, "wallet")
 	target := createTestAccount(t, st, "market")
-	rule := domain.Rule{Name: "market category", Field: "description", Operator: "contains", Value: "vegetables", ActionField: "category_id", ActionValue: "cat-vegetables", Enabled: true}
+	rule := domain.Rule{Name: "market category", Enabled: true,
+		Triggers: []domain.RuleTrigger{{Field: "description", Operator: "contains", Value: "vegetables"}},
+		Actions:  []domain.RuleAction{{Field: "category_id", Value: "cat-vegetables"}}}
 	if _, err := st.CreateRule(context.Background(), rule); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +147,7 @@ func TestRecurrenceRun(t *testing.T) {
 	s, st := newTestServer(t)
 	src := createTestAccount(t, st, "bank")
 	target := createTestAccount(t, st, "rent")
-	r := domain.Recurrence{Name: "rent", Type: domain.TxWithdrawal, SourceID: src.ID, TargetID: target.ID, Amount: "100.00", Currency: "CNY", StartDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), NextDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), IntervalDays: 30, Active: true}
+	r := domain.Recurrence{Name: "rent", Type: domain.TxWithdrawal, SourceID: src.ID, TargetID: target.ID, Amount: "100.00", Currency: "CNY", StartDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), NextDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), RepeatType: "n_days", RepeatEvery: 30, Active: true}
 	if _, err := st.CreateRecurrence(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +358,7 @@ func TestRuleNewFieldsTakePrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := `{"name":"precedence","field":"description","operator":"contains","value":"legacy","action_field":"description","action_value":"legacy-out","triggers":[{"field":"description","operator":"contains","value":"new"},{"field":"amount","operator":"greater_than","value":"5"}],"actions":[{"field":"category_id","value":"` + cat.ID + `"}]}`
+	body := `{"name":"precedence","triggers":[{"field":"description","operator":"contains","value":"new"},{"field":"amount","operator":"greater_than","value":"5"}],"actions":[{"field":"category_id","value":"` + cat.ID + `"}]}`
 	w := request(t, s.Router(), http.MethodPost, "/api/v1/rules", body)
 	if w.Code != 201 {
 		t.Fatalf("create rule: %d %s", w.Code, w.Body.String())
@@ -365,11 +367,11 @@ func TestRuleNewFieldsTakePrecedence(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
 	}
-	if len(created.Triggers) != 2 || created.Triggers[0].Value != "new" || created.Value != "new" {
-		t.Fatalf("new triggers should win over legacy fields: %+v", created)
+	if len(created.Triggers) != 2 || created.Triggers[0].Value != "new" {
+		t.Fatalf("triggers should round-trip: %+v", created)
 	}
-	if len(created.Actions) != 1 || created.Actions[0].Field != "category_id" || created.ActionField != "category_id" {
-		t.Fatalf("new actions should win over legacy fields: %+v", created)
+	if len(created.Actions) != 1 || created.Actions[0].Field != "category_id" {
+		t.Fatalf("actions should round-trip: %+v", created)
 	}
 }
 
@@ -422,12 +424,12 @@ func TestCRUDEndpointsAndTransactionFilters(t *testing.T) {
 		t.Fatalf("unexpected date filter result: %s", noMatch.Body.String())
 	}
 
-	ruleCreated := request(t, h, http.MethodPost, "/api/v1/rules", `{"name":"rule","field":"description","operator":"contains","value":"tea","action_field":"description","action_value":"coffee"}`)
+	ruleCreated := request(t, h, http.MethodPost, "/api/v1/rules", `{"name":"rule","triggers":[{"field":"description","operator":"contains","value":"tea"}],"actions":[{"field":"description","value":"coffee"}]}`)
 	var rule domain.Rule
 	if err := json.Unmarshal(ruleCreated.Body.Bytes(), &rule); err != nil {
 		t.Fatal(err)
 	}
-	if w := request(t, h, http.MethodPut, "/api/v1/rules/"+rule.ID, `{"name":"rule2","field":"description","operator":"equals","value":"tea","action_field":"description","action_value":"coffee"}`); w.Code != 200 {
+	if w := request(t, h, http.MethodPut, "/api/v1/rules/"+rule.ID, `{"name":"rule2","triggers":[{"field":"description","operator":"equals","value":"tea"}],"actions":[{"field":"description","value":"coffee"}]}`); w.Code != 200 {
 		t.Fatalf("update rule: %d %s", w.Code, w.Body.String())
 	}
 	if w := request(t, h, http.MethodDelete, "/api/v1/rules/"+rule.ID, ""); w.Code != 204 {
@@ -435,7 +437,7 @@ func TestCRUDEndpointsAndTransactionFilters(t *testing.T) {
 	}
 
 	budgetCreated := request(t, h, http.MethodPost, "/api/v1/budgets", `{"name":"monthly","amount":"100.00","currency":"CNY"}`)
-	var budget domain.BudgetLimit
+	var budget domain.Budget
 	if err := json.Unmarshal(budgetCreated.Body.Bytes(), &budget); err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +675,7 @@ func TestBudgetUsageReportAndValidation(t *testing.T) {
 	if created.Code != 201 {
 		t.Fatalf("create budget: %d %s", created.Code, created.Body.String())
 	}
-	var budget domain.BudgetLimit
+	var budget domain.Budget
 	if err := json.Unmarshal(created.Body.Bytes(), &budget); err != nil {
 		t.Fatal(err)
 	}
@@ -792,7 +794,7 @@ func TestRuleEngineTriggersGroupsAndRun(t *testing.T) {
 		t.Fatalf("inactive group rule should not apply: %+v", txs[0])
 	}
 
-	test := request(t, h, http.MethodPost, "/api/v1/rules/test", `{"rule":{"name":"t","field":"description","operator":"contains","value":"tea","action_field":"description","action_value":"drink","enabled":true},"transaction":{"id":"x","description":"iced tea"}}`)
+	test := request(t, h, http.MethodPost, "/api/v1/rules/test", `{"rule":{"name":"t","triggers":[{"field":"description","operator":"contains","value":"tea"}],"actions":[{"field":"description","value":"drink"}],"enabled":true},"transaction":{"id":"x","description":"iced tea"}}`)
 	if test.Code != 200 || !strings.Contains(test.Body.String(), `"drink"`) {
 		t.Fatalf("test rule: %d %s", test.Code, test.Body.String())
 	}
@@ -1260,7 +1262,7 @@ func TestWebhooksDeliveriesNotificationsAndBudgetAlert(t *testing.T) {
 	if w.Code != 201 {
 		t.Fatalf("create budget: %d %s", w.Code, w.Body.String())
 	}
-	var budget domain.BudgetLimit
+	var budget domain.Budget
 	if err := json.Unmarshal(w.Body.Bytes(), &budget); err != nil {
 		t.Fatal(err)
 	}
@@ -1562,7 +1564,7 @@ func TestMultiUserIsolationRolesAndProfile(t *testing.T) {
 	}
 
 	// Rules, budgets, recurrences and notifications are isolated.
-	if w := authed(adminToken, http.MethodPost, "/api/v1/rules", `{"name":"admin rule","field":"description","operator":"contains","value":"lunch","action_field":"category_id","action_value":"x"}`); w.Code != 201 {
+	if w := authed(adminToken, http.MethodPost, "/api/v1/rules", `{"name":"admin rule","triggers":[{"field":"description","operator":"contains","value":"lunch"}],"actions":[{"field":"category_id","value":"x"}]}`); w.Code != 201 {
 		t.Fatalf("admin rule: %d %s", w.Code, w.Body.String())
 	}
 	if w := authed(userToken, http.MethodGet, "/api/v1/rules", ""); strings.Contains(w.Body.String(), "admin rule") {
@@ -1921,14 +1923,14 @@ func TestTransactionSplits(t *testing.T) {
 	cat1 := createCat("Groceries")
 	cat2 := createCat("Dining")
 
-	createBudget := func(name, amount string) domain.BudgetLimit {
+	createBudget := func(name, amount string) domain.Budget {
 		t.Helper()
 		body := `{"name":"` + name + `","amount":"` + amount + `","currency":"CNY","start_date":"2026-01-01T00:00:00Z","end_date":"2026-01-31T23:59:59Z"}`
 		w := request(t, s.Router(), http.MethodPost, "/api/v1/budgets", body)
 		if w.Code != 201 {
 			t.Fatalf("create budget: %d %s", w.Code, w.Body.String())
 		}
-		var b domain.BudgetLimit
+		var b domain.Budget
 		if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
 			t.Fatal(err)
 		}
@@ -2069,7 +2071,7 @@ func TestAutoBudgetAndAvailableBudget(t *testing.T) {
 	if w.Code != 201 {
 		t.Fatalf("create auto budget: %d %s", w.Code, w.Body.String())
 	}
-	var budget domain.BudgetLimit
+	var budget domain.Budget
 	if err := json.Unmarshal(w.Body.Bytes(), &budget); err != nil {
 		t.Fatal(err)
 	}
