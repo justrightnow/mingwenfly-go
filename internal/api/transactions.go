@@ -191,14 +191,9 @@ func (s *Server) prepareTransaction(ctx context.Context, in createTransactionReq
 		right.TagIDs = append([]string(nil), left.TagIDs...)
 		lines = append(lines, left, right)
 
-		var sourceDelta, targetDelta decimal.Decimal
-		switch in.Type {
-		case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
-			sourceDelta = sp.Amount.Amount.Neg()
-			targetDelta = sp.Amount.Amount
-		case domain.TxDeposit, domain.TxOpening:
-			sourceDelta = sp.Amount.Amount
-			targetDelta = sp.Amount.Amount.Neg()
+		sourceDelta, targetDelta, ok := ledger.Deltas(in.Type, sp.Amount.Amount)
+		if !ok {
+			return preparedTransaction{}, http.StatusBadRequest, errors.New("invalid transaction type")
 		}
 		deltas[sp.SourceID] = deltas[sp.SourceID].Add(sourceDelta)
 		deltas[sp.TargetID] = deltas[sp.TargetID].Add(targetDelta)

@@ -364,6 +364,7 @@ func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
 		BudgetID   string   `json:"budget_id"`
 		TagIDs     []string `json:"tag_ids,omitempty"`
 		Cleared    bool     `json:"cleared"`
+		Reconciled bool     `json:"reconciled"`
 	}
 	changes := make([]change, 0)
 	updatedGroups := 0
@@ -372,18 +373,13 @@ func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
 		lines := groups[key]
 		primary := lines[0]
 		updated := rules.Apply(primary, ruleList)
-		changed := updated.Description != primary.Description ||
-			updated.CategoryID != primary.CategoryID ||
-			updated.BudgetID != primary.BudgetID ||
-			updated.Notes != primary.Notes ||
-			updated.Cleared != primary.Cleared ||
-			!sameTags(updated.TagIDs, primary.TagIDs)
-		if !changed {
+		if !rules.Changed(primary, updated) {
 			continue
 		}
 		changes = append(changes, change{
 			GroupID: primary.GroupID, Before: primary.Description, After: updated.Description,
-			CategoryID: updated.CategoryID, BudgetID: updated.BudgetID, TagIDs: updated.TagIDs, Cleared: updated.Cleared,
+			CategoryID: updated.CategoryID, BudgetID: updated.BudgetID, TagIDs: updated.TagIDs,
+			Cleared: updated.Cleared, Reconciled: updated.Reconciled,
 		})
 		if in.DryRun {
 			continue
@@ -395,6 +391,7 @@ func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
 			line.BudgetID = updated.BudgetID
 			line.Notes = updated.Notes
 			line.Cleared = updated.Cleared
+			line.Reconciled = updated.Reconciled
 			line.TagIDs = append([]string(nil), updated.TagIDs...)
 			changedLines = append(changedLines, line)
 		}
@@ -415,20 +412,4 @@ func (s *Server) runRules(w http.ResponseWriter, r *http.Request) {
 		"updated_lines":  updatedLines,
 		"changes":        changes,
 	})
-}
-
-func sameTags(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	set := make(map[string]bool, len(a))
-	for _, v := range a {
-		set[v] = true
-	}
-	for _, v := range b {
-		if !set[v] {
-			return false
-		}
-	}
-	return true
 }

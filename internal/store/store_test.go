@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/justrightnow/mingwenfly-go/internal/domain"
 )
 
 func TestBindPostgresPlaceholders(t *testing.T) {
@@ -82,5 +84,25 @@ func TestMigrateLegacyRecurrenceInterval(t *testing.T) {
 		if rec.RepeatEvery != want[rec.ID] || rec.IntervalDays != want[rec.ID] {
 			t.Fatalf("recurrence %s: repeat_every=%d interval_days=%d, want %d", rec.ID, rec.RepeatEvery, rec.IntervalDays, want[rec.ID])
 		}
+	}
+}
+
+func TestForOwnerScopesQueriesWithoutContext(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, "sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.ForOwner("u1").CreateAccount(ctx, domain.Account{Name: "wallet", Type: domain.AccountAsset, Currency: "CNY", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	u1, err := st.ForOwner("u1").ListAccounts(ctx)
+	if err != nil || len(u1) != 1 {
+		t.Fatalf("u1 accounts = %v, err = %v", u1, err)
+	}
+	u2, err := st.ForOwner("u2").ListAccounts(ctx)
+	if err != nil || len(u2) != 0 {
+		t.Fatalf("u2 accounts = %v, err = %v", u2, err)
 	}
 }

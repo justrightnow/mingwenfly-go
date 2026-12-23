@@ -32,6 +32,79 @@ var SupportedActionFields = []string{
 	"remove_tag", "cleared", "reconciled", "stop_processing",
 }
 
+// FieldInfo is one rule field exposed to clients for building forms.
+type FieldInfo struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+// Schema is the single source of truth for rule trigger/action metadata.
+type Schema struct {
+	Fields       []FieldInfo `json:"fields"`
+	Operators    []FieldInfo `json:"operators"`
+	ActionFields []FieldInfo `json:"action_fields"`
+}
+
+var fieldLabels = map[string]string{
+	"description":     "描述",
+	"source_id":       "来源账户",
+	"target_id":       "目标账户",
+	"type":            "交易类型",
+	"category_id":     "分类",
+	"budget_id":       "预算",
+	"notes":           "备注",
+	"external_id":     "外部 ID",
+	"amount":          "金额",
+	"currency":        "币种",
+	"date":            "日期",
+	"cleared":         "已清账",
+	"reconciled":      "已对账",
+	"tag_ids":         "标签",
+	"tag_id":          "标签",
+	"add_tag":         "添加标签",
+	"remove_tag":      "移除标签",
+	"stop_processing": "停止后续规则",
+}
+
+var operatorLabels = map[string]string{
+	"equals":           "等于",
+	"not_equals":       "不等于",
+	"contains":         "包含",
+	"not_contains":     "不包含",
+	"starts_with":      "开头是",
+	"ends_with":        "结尾是",
+	"regex":            "正则匹配",
+	"greater_than":     "大于",
+	"less_than":        "小于",
+	"greater_or_equal": "大于等于",
+	"less_or_equal":    "小于等于",
+	"before":           "早于",
+	"after":            "晚于",
+	"is_empty":         "为空",
+	"is_not_empty":     "不为空",
+}
+
+func fieldInfos(keys []string, labels map[string]string) []FieldInfo {
+	out := make([]FieldInfo, 0, len(keys))
+	for _, key := range keys {
+		label := labels[key]
+		if label == "" {
+			label = key
+		}
+		out = append(out, FieldInfo{Key: key, Label: label})
+	}
+	return out
+}
+
+// Metadata returns the canonical field/operator lists for clients.
+func Metadata() Schema {
+	return Schema{
+		Fields:       fieldInfos(SupportedFields, fieldLabels),
+		Operators:    fieldInfos(SupportedOperators, operatorLabels),
+		ActionFields: fieldInfos(SupportedActionFields, fieldLabels),
+	}
+}
+
 func contains(list []string, want string) bool {
 	for _, item := range list {
 		if item == want {
@@ -283,6 +356,31 @@ func appendUnique(values []string, value string) []string {
 		}
 	}
 	return append(values, value)
+}
+
+// Changed reports whether applying rules altered any field a rule can write.
+// Keep this list in sync with Apply and use it instead of hand-maintained
+// comparisons in callers.
+func Changed(before, after domain.Transaction) bool {
+	return before.Description != after.Description ||
+		before.CategoryID != after.CategoryID ||
+		before.BudgetID != after.BudgetID ||
+		before.Notes != after.Notes ||
+		before.Cleared != after.Cleared ||
+		before.Reconciled != after.Reconciled ||
+		!sameStrings(before.TagIDs, after.TagIDs)
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func remove(values []string, value string) []string {

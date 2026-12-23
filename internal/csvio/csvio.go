@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
 
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
+	"github.com/justrightnow/mingwenfly-go/internal/importer"
 )
 
 // Record is a single import/export row.
@@ -39,200 +39,48 @@ var exportHeader = []string{
 }
 
 // columnAliases maps accepted header names (lowercase) to canonical columns.
-var columnAliases = map[string]string{
-	"date":                   "date",
-	"date_transaction":       "date",
-	"transaction_date":       "date",
-	"tx_date":                "date",
-	"type":                   "type",
-	"transaction_type":       "type",
-	"source_id":              "source_id",
-	"source":                 "source_id",
-	"source_account_id":      "source_id",
-	"source_account":         "source_id",
-	"from_account_id":        "source_id",
-	"from_account":           "source_id",
-	"account_from":           "source_id",
-	"target_id":              "target_id",
-	"target":                 "target_id",
-	"target_account_id":      "target_id",
-	"target_account":         "target_id",
-	"to_account_id":          "target_id",
-	"to_account":             "target_id",
-	"destination_account_id": "target_id",
-	"destination_account":    "target_id",
-	"account_to":             "target_id",
-	"amount":                 "amount",
-	"amount_numeric":         "amount",
-	"amount_num":             "amount",
-	"currency":               "currency",
-	"currency_code":          "currency",
-	"description":            "description",
-	"category_id":            "category_id",
-	"category":               "category_id",
-	"category_name":          "category_id",
-	"budget_id":              "budget_id",
-	"budget":                 "budget_id",
-	"budget_name":            "budget_id",
-	"notes":                  "notes",
-	"note":                   "notes",
-	"external_id":            "external_id",
-	"externalid":             "external_id",
-	"cleared":                "cleared",
-	"reconciled":             "reconciled",
-	"tags":                   "tags",
-	"tag":                    "tags",
-	"tag_names":              "tags",
-}
-
-func normalizeHeader(s string) string {
-	s = strings.TrimPrefix(s, "\ufeff")
-	s = strings.ToLower(strings.TrimSpace(s))
-	s = strings.ReplaceAll(s, " ", "_")
-	s = strings.ReplaceAll(s, "-", "_")
-	return s
-}
-
-func normalizeType(raw string) (domain.TransactionType, error) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "withdrawal", "expense", "debit", "withdraw":
-		return domain.TxWithdrawal, nil
-	case "deposit", "revenue", "income", "credit":
-		return domain.TxDeposit, nil
-	case "transfer":
-		return domain.TxTransfer, nil
-	case "opening_balance", "opening", "opening balance":
-		return domain.TxOpening, nil
-	case "reconciliation", "reconcile":
-		return domain.TxReconciliation, nil
-	default:
-		return "", fmt.Errorf("invalid type %q", raw)
-	}
-}
-
-func parseBool(raw string) bool {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "true", "1", "yes", "y", "cleared", "reconciled":
-		return true
-	default:
-		return false
-	}
-}
-
-func splitTags(raw string) []string {
-	parts := strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == ';' || r == '|'
-	})
-	seen := map[string]bool{}
-	var out []string
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" || seen[strings.ToLower(part)] {
-			continue
-		}
-		seen[strings.ToLower(part)] = true
-		out = append(out, part)
-	}
-	return out
-}
-
-// Parse reads CSV rows using flexible, Firefly III style headers.
+// Parse reads CSV rows using the shared importer parser and maps them to the
+// legacy Record shape. Production import goes through the import workbench;
+// this wrapper keeps csvio callers on the same parsing/validation semantics.
 func Parse(r io.Reader) ([]Record, error) {
-	cr := csv.NewReader(r)
-	cr.FieldsPerRecord = -1
-	cr.TrimLeadingSpace = true
-	rows, err := cr.ReadAll()
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 {
-		return nil, nil
+	res, err := importer.ParseWithOptions(data, importer.Options{})
+	if err != nil {
+		return nil, err
 	}
-	index := map[string]int{}
-	for i, cell := range rows[0] {
-		name := normalizeHeader(cell)
-		if canonical, ok := columnAliases[name]; ok {
-			if _, exists := index[canonical]; !exists {
-				index[canonical] = i
-			}
+	if len(res.MissingFields) > 0 {
+		return nil, fmt.Errorf("missing required column %q", res.MissingFields[0])
+	}
+	out := make([]Record, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		if len(row.Errors) > 0 {
+			return nil, fmt.Errorf("row %d: %s", row.RowNumber, row.Errors[0])
 		}
-	}
-	for _, required := range []string{"date", "amount", "source_id", "target_id"} {
-		if _, ok := index[required]; !ok {
-			return nil, fmt.Errorf("missing required column %q (accepted headers include date, type, source_account/from_account, destination_account/to_account, amount, currency_code, description, category, tags)", required)
-		}
-	}
-	get := func(row []string, column string) string {
-		i, ok := index[column]
-		if !ok || i >= len(row) {
-			return ""
-		}
-		return strings.TrimSpace(row[i])
-	}
-	var out []Record
-	for i, row := range rows[1:] {
-		if len(row) == 0 || strings.TrimSpace(strings.Join(row, "")) == "" {
+		if row.Skip {
 			continue
 		}
-		line := i + 2
-		rec := Record{Row: line}
-		rec.Date = get(row, "date")
-		rec.Type = get(row, "type")
-		rec.SourceID = get(row, "source_id")
-		rec.TargetID = get(row, "target_id")
-		rec.Amount = get(row, "amount")
-		rec.Currency = strings.ToUpper(get(row, "currency"))
-		rec.Description = get(row, "description")
-		rec.CategoryID = get(row, "category_id")
-		rec.BudgetID = get(row, "budget_id")
-		rec.Notes = get(row, "notes")
-		rec.ExternalID = get(row, "external_id")
-		rec.Cleared = parseBool(get(row, "cleared"))
-		rec.Reconciled = parseBool(get(row, "reconciled"))
-		rec.Tags = splitTags(get(row, "tags"))
-
-		typ, err := normalizeType(rec.Type)
-		if err != nil {
-			return nil, fmt.Errorf("row %d: %w", line, err)
-		}
-		rec.Type = string(typ)
-		rec.Amount = strings.ReplaceAll(strings.ReplaceAll(rec.Amount, ",", ""), " ", "")
-		if rec.Amount == "" {
-			return nil, fmt.Errorf("row %d: amount is required", line)
-		}
-		amount, err := decimal.NewFromString(rec.Amount)
-		if err != nil {
-			return nil, fmt.Errorf("row %d: invalid amount: %w", line, err)
-		}
-		amount = amount.Abs()
-		if !amount.IsPositive() {
-			return nil, fmt.Errorf("row %d: amount must be positive", line)
-		}
-		rec.Amount = amount.String()
-		if rec.Currency == "" {
-			rec.Currency = "CNY"
-		}
-		if _, err := time.Parse(time.RFC3339, rec.Date); err != nil {
-			if _, err := time.Parse("2006-01-02", rec.Date); err != nil {
-				return nil, fmt.Errorf("row %d: invalid date %q: use YYYY-MM-DD or RFC3339", line, rec.Date)
-			}
-		}
-		if rec.SourceID == "" || rec.TargetID == "" {
-			return nil, fmt.Errorf("row %d: source and target accounts are required", line)
-		}
-		if rec.SourceID == rec.TargetID {
-			return nil, fmt.Errorf("row %d: source and target accounts must be different", line)
-		}
-		out = append(out, rec)
+		out = append(out, Record{
+			Row:         row.RowNumber,
+			Date:        row.Parsed.Date,
+			Type:        row.Parsed.Type,
+			SourceID:    row.Parsed.SourceAccount,
+			TargetID:    row.Parsed.DestinationAccount,
+			Amount:      row.Parsed.Amount,
+			Currency:    row.Parsed.Currency,
+			Description: row.Parsed.Description,
+			CategoryID:  row.Parsed.Category,
+			BudgetID:    row.Parsed.Budget,
+			Notes:       row.Parsed.Notes,
+			ExternalID:  row.Parsed.ExternalID,
+			Cleared:     row.Parsed.Cleared,
+			Reconciled:  row.Parsed.Reconciled,
+			Tags:        row.Parsed.Tags,
+		})
 	}
 	return out, nil
-}
-
-func recordDate(raw string) (time.Time, error) {
-	if t, err := time.Parse(time.RFC3339, raw); err == nil {
-		return t, nil
-	}
-	return time.Parse("2006-01-02", raw)
 }
 
 // Import reads transactions from CSV and emits a mirrored pair of journal lines per row.
@@ -245,7 +93,7 @@ func Import(r io.Reader) ([]domain.Transaction, error) {
 	var out []domain.Transaction
 	for _, rec := range records {
 		typ := domain.TransactionType(rec.Type)
-		date, err := recordDate(rec.Date)
+		date, err := importer.ParseDate(rec.Date)
 		if err != nil {
 			return nil, fmt.Errorf("row %d: %w", rec.Row, err)
 		}

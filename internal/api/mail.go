@@ -17,7 +17,6 @@ import (
 
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
 	"github.com/justrightnow/mingwenfly-go/internal/mailbox"
-	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
 
 type mailAccountRequest struct {
@@ -291,7 +290,7 @@ func (s *Server) syncMailAccount(w http.ResponseWriter, r *http.Request) {
 func (s *Server) syncMailAccountNow(ctx context.Context, account domain.MailAccount, full bool) (mailSyncResult, error) {
 	s.mailSyncMu.Lock()
 	defer s.mailSyncMu.Unlock()
-	ctx = store.WithOwner(ctx, account.OwnerID)
+	s = s.withStore(s.store.ForOwner(account.OwnerID))
 	result := mailSyncResult{AccountID: account.ID, Folders: account.Folders}
 	now := time.Now().UTC()
 	result.LastSyncAt = now

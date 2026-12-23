@@ -3,14 +3,124 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
 	"github.com/justrightnow/mingwenfly-go/internal/ledger"
+	"github.com/justrightnow/mingwenfly-go/internal/reporting"
 	"github.com/shopspring/decimal"
 )
+
+type ReportRangeFields struct {
+	DateFrom string `json:"date_from,omitempty"`
+	DateTo   string `json:"date_to,omitempty"`
+}
+
+func newReportRangeFields(from, to time.Time, hasFrom, hasTo bool) ReportRangeFields {
+	var out ReportRangeFields
+	if hasFrom {
+		out.DateFrom = from.Format(time.RFC3339)
+	}
+	if hasTo {
+		out.DateTo = to.Format(time.RFC3339)
+	}
+	return out
+}
+
+func parseReportRange(q url.Values) (from, to time.Time, hasFrom, hasTo bool, err error) {
+	parse := func(raw string, endOfDay bool) (time.Time, error) {
+		if raw == "" {
+			return time.Time{}, nil
+		}
+		if t, e := time.Parse(time.RFC3339, raw); e == nil {
+			return t, nil
+		}
+		t, e := time.Parse("2006-01-02", raw)
+		if e != nil {
+			return time.Time{}, fmt.Errorf("invalid date %q: use YYYY-MM-DD or RFC3339", raw)
+		}
+		if endOfDay {
+			t = t.Add(24*time.Hour - time.Second)
+		}
+		return t, nil
+	}
+	if from, err = parse(q.Get("date_from"), false); err != nil {
+		return
+	}
+	if to, err = parse(q.Get("date_to"), true); err != nil {
+		return
+	}
+	hasFrom = !from.IsZero()
+	hasTo = !to.IsZero()
+	if hasFrom && hasTo && to.Before(from) {
+		err = errors.New("date_to must not be before date_from")
+	}
+	return
+}
+
+type summaryReportResponse struct {
+	AccountCount     int    `json:"account_count"`
+	TransactionCount int    `json:"transaction_count"`
+	JournalLines     int    `json:"journal_lines"`
+	Income           string `json:"income"`
+	Expense          string `json:"expense"`
+	Net              string `json:"net"`
+	NetWorth         string `json:"net_worth"`
+	ReportRangeFields
+	DisplayCurrency string `json:"display_currency,omitempty"`
+}
+
+type categoryReportResponse struct {
+	IncomeByCategory  map[string]string `json:"income_by_category"`
+	ExpenseByCategory map[string]string `json:"expense_by_category"`
+	ReportRangeFields
+}
+
+type accountRow struct {
+	AccountID string `json:"account_id"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	Currency  string `json:"currency"`
+	Balance   string `json:"balance"`
+	Inflow    string `json:"inflow"`
+	Outflow   string `json:"outflow"`
+	NetChange string `json:"net_change"`
+}
+
+type accountReportResponse struct {
+	Accounts []accountRow `json:"accounts"`
+	ReportRangeFields
+}
+
+type tagReportResponse struct {
+	IncomeByTag  map[string]string `json:"income_by_tag"`
+	ExpenseByTag map[string]string `json:"expense_by_tag"`
+	TagNames     map[string]string `json:"tag_names"`
+	ReportRangeFields
+}
+
+type netWorthPoint struct {
+	Date     string `json:"date"`
+	NetWorth string `json:"net_worth"`
+}
+
+type netWorthReportResponse struct {
+	CurrentNetWorth string          `json:"current_net_worth"`
+	Interval        string          `json:"interval"`
+	Points          []netWorthPoint `json:"points"`
+	DateFrom        string          `json:"date_from"`
+	DateTo          string          `json:"date_to"`
+}
+
+type monthlyTotals struct {
+	Income  string `json:"income"`
+	Expense string `json:"expense"`
+	Net     string `json:"net"`
+}
 
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 	from, to, hasFrom, hasTo, err := parseReportRange(r.URL.Query())
@@ -29,52 +139,31 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	txs = filterTransactionsByRange(txs, from, to, hasFrom, hasTo)
-	income, expense := decimal.Zero, decimal.Zero
-	netWorth := decimal.Zero
-	for _, a := range accounts {
-		if a.IncludeNetWorth {
-			balance, _ := decimal.NewFromString(a.Balance)
-			netWorth = netWorth.Add(balance)
-		}
-	}
-	// Count each movement pair once; splits within a group are distinct pairs.
-	seen := make(map[string]bool, len(txs)/2)
-	for _, tx := range txs {
-		if seen[tx.PairKey()] {
-			continue
-		}
-		seen[tx.PairKey()] = true
-		switch tx.Type {
-		case domain.TxDeposit:
-			income = income.Add(tx.Amount.Amount)
-		case domain.TxWithdrawal:
-			expense = expense.Add(tx.Amount.Amount)
-		}
-	}
-	result := map[string]any{
-		"account_count":     len(accounts),
-		"transaction_count": len(seen),
-		"journal_lines":     len(txs),
-		"income":            income.StringFixed(2),
-		"expense":           expense.StringFixed(2),
-		"net":               income.Sub(expense).StringFixed(2),
-		"net_worth":         netWorth.StringFixed(2),
-	}
-	for k, v := range rangeFields(from, to, hasFrom, hasTo) {
-		result[k] = v
+	stats := reporting.ComputeSummary(accounts, txs)
+	result := summaryReportResponse{
+		AccountCount:      stats.AccountCount,
+		TransactionCount:  stats.TransactionCount,
+		JournalLines:      stats.JournalLines,
+		Income:            stats.Income.StringFixed(2),
+		Expense:           stats.Expense.StringFixed(2),
+		Net:               stats.Income.Sub(stats.Expense).StringFixed(2),
+		NetWorth:          stats.NetWorth.StringFixed(2),
+		ReportRangeFields: newReportRangeFields(from, to, hasFrom, hasTo),
 	}
 	if target := strings.ToUpper(r.URL.Query().Get("currency")); target != "" {
 		converted, err := s.convertTotals(r.Context(), map[string]decimal.Decimal{
-			"income": income, "expense": expense, "net": income.Sub(expense), "net_worth": netWorth,
+			"income": stats.Income, "expense": stats.Expense,
+			"net": stats.Income.Sub(stats.Expense), "net_worth": stats.NetWorth,
 		}, target)
 		if err != nil {
 			writeErr(w, http.StatusNotFound, err)
 			return
 		}
-		for k, v := range converted {
-			result[k] = v
-		}
-		result["display_currency"] = target
+		result.Income = converted["income"]
+		result.Expense = converted["expense"]
+		result.Net = converted["net"]
+		result.NetWorth = converted["net_worth"]
+		result.DisplayCurrency = target
 	}
 	writeJSON(w, 200, result)
 }
@@ -112,19 +201,6 @@ func (s *Server) convertTotals(ctx context.Context, values map[string]decimal.De
 	return out, nil
 }
 
-func categoryTotals(txs []domain.Transaction, typ domain.TransactionType) map[string]decimal.Decimal {
-	out := make(map[string]decimal.Decimal)
-	seen := make(map[string]bool, len(txs)/2)
-	for _, tx := range txs {
-		if tx.Type != typ || tx.CategoryID == "" || seen[tx.PairKey()] {
-			continue
-		}
-		seen[tx.PairKey()] = true
-		out[tx.CategoryID] = out[tx.CategoryID].Add(tx.Amount.Amount)
-	}
-	return out
-}
-
 func (s *Server) categoryReport(w http.ResponseWriter, r *http.Request) {
 	from, to, hasFrom, hasTo, err := parseReportRange(r.URL.Query())
 	if err != nil {
@@ -137,14 +213,11 @@ func (s *Server) categoryReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	txs = filterTransactionsByRange(txs, from, to, hasFrom, hasTo)
-	out := map[string]any{
-		"income_by_category":  decimalMapStrings(categoryTotals(txs, domain.TxDeposit)),
-		"expense_by_category": decimalMapStrings(categoryTotals(txs, domain.TxWithdrawal)),
-	}
-	for k, v := range rangeFields(from, to, hasFrom, hasTo) {
-		out[k] = v
-	}
-	writeJSON(w, 200, out)
+	writeJSON(w, 200, categoryReportResponse{
+		IncomeByCategory:  decimalMapStrings(reporting.CategoryTotals(txs, domain.TxDeposit)),
+		ExpenseByCategory: decimalMapStrings(reporting.CategoryTotals(txs, domain.TxWithdrawal)),
+		ReportRangeFields: newReportRangeFields(from, to, hasFrom, hasTo),
+	})
 }
 
 func decimalMapStrings(in map[string]decimal.Decimal) map[string]string {
@@ -172,49 +245,20 @@ func (s *Server) accountReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	txs = filterTransactionsByRange(txs, from, to, hasFrom, hasTo)
-	inflow := map[string]decimal.Decimal{}
-	outflow := map[string]decimal.Decimal{}
-	seen := map[string]bool{}
-	for _, tx := range txs {
-		if seen[tx.PairKey()] {
-			continue
-		}
-		seen[tx.PairKey()] = true
-		sourceDelta, targetDelta, ok := ledger.Deltas(tx.Type, tx.Amount.Amount)
-		if !ok {
-			continue
-		}
-		for id, delta := range map[string]decimal.Decimal{tx.SourceID: sourceDelta, tx.TargetID: targetDelta} {
-			if delta.IsPositive() {
-				inflow[id] = inflow[id].Add(delta)
-			} else if delta.IsNegative() {
-				outflow[id] = outflow[id].Add(delta.Neg())
-			}
-		}
-	}
-	type accountRow struct {
-		AccountID string `json:"account_id"`
-		Name      string `json:"name"`
-		Type      string `json:"type"`
-		Currency  string `json:"currency"`
-		Balance   string `json:"balance"`
-		Inflow    string `json:"inflow"`
-		Outflow   string `json:"outflow"`
-		NetChange string `json:"net_change"`
-	}
-	rows := make([]accountRow, 0, len(accounts))
-	for _, a := range accounts {
-		in, out := inflow[a.ID], outflow[a.ID]
+	flows := reporting.AccountFlows(accounts, txs)
+	rows := make([]accountRow, 0, len(flows))
+	for _, flow := range flows {
+		a := flow.Account
 		rows = append(rows, accountRow{
 			AccountID: a.ID, Name: a.Name, Type: string(a.Type), Currency: a.Currency, Balance: a.Balance,
-			Inflow: in.StringFixed(2), Outflow: out.StringFixed(2), NetChange: in.Sub(out).StringFixed(2),
+			Inflow: flow.Inflow.StringFixed(2), Outflow: flow.Outflow.StringFixed(2),
+			NetChange: flow.Inflow.Sub(flow.Outflow).StringFixed(2),
 		})
 	}
-	out := map[string]any{"accounts": rows}
-	for k, v := range rangeFields(from, to, hasFrom, hasTo) {
-		out[k] = v
-	}
-	writeJSON(w, 200, out)
+	writeJSON(w, 200, accountReportResponse{
+		Accounts:          rows,
+		ReportRangeFields: newReportRangeFields(from, to, hasFrom, hasTo),
+	})
 }
 
 func (s *Server) tagReport(w http.ResponseWriter, r *http.Request) {
@@ -234,40 +278,17 @@ func (s *Server) tagReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	txs = filterTransactionsByRange(txs, from, to, hasFrom, hasTo)
-	income := map[string]decimal.Decimal{}
-	expense := map[string]decimal.Decimal{}
-	seen := map[string]bool{}
-	for _, tx := range txs {
-		if seen[tx.PairKey()] {
-			continue
-		}
-		seen[tx.PairKey()] = true
-		for _, tagID := range tx.TagIDs {
-			switch tx.Type {
-			case domain.TxDeposit:
-				income[tagID] = income[tagID].Add(tx.Amount.Amount)
-			case domain.TxWithdrawal:
-				expense[tagID] = expense[tagID].Add(tx.Amount.Amount)
-			}
-		}
-	}
+	income, expense := reporting.TagTotals(txs)
 	names := make(map[string]string, len(tags))
 	for _, t := range tags {
 		names[t.ID] = t.Name
 	}
-	out := map[string]any{
-		"income_by_tag":  decimalMapStrings(income),
-		"expense_by_tag": decimalMapStrings(expense),
-		"tag_names":      names,
-	}
-	for k, v := range rangeFields(from, to, hasFrom, hasTo) {
-		out[k] = v
-	}
-	writeJSON(w, 200, out)
-}
-
-func monthEnd(t time.Time) time.Time {
-	return time.Date(t.Year(), t.Month()+1, 0, 23, 59, 59, 0, time.UTC)
+	writeJSON(w, 200, tagReportResponse{
+		IncomeByTag:       decimalMapStrings(income),
+		ExpenseByTag:      decimalMapStrings(expense),
+		TagNames:          names,
+		ReportRangeFields: newReportRangeFields(from, to, hasFrom, hasTo),
+	})
 }
 
 func (s *Server) netWorthReport(w http.ResponseWriter, r *http.Request) {
@@ -305,88 +326,17 @@ func (s *Server) netWorthReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err)
 		return
 	}
-	include := map[string]bool{}
-	current := decimal.Zero
-	for _, a := range accounts {
-		if a.IncludeNetWorth {
-			include[a.ID] = true
-			balance, _ := decimal.NewFromString(a.Balance)
-			current = current.Add(balance)
-		}
+	current, series := reporting.NetWorthSeries(accounts, txs, from, to, interval)
+	points := make([]netWorthPoint, 0, len(series))
+	for _, p := range series {
+		points = append(points, netWorthPoint{Date: p.Date, NetWorth: p.NetWorth.StringFixed(2)})
 	}
-	type movement struct {
-		date  time.Time
-		delta decimal.Decimal
-	}
-	movements := make([]movement, 0, len(txs)/2)
-	seen := map[string]bool{}
-	for _, tx := range txs {
-		if seen[tx.PairKey()] {
-			continue
-		}
-		seen[tx.PairKey()] = true
-		sourceDelta, targetDelta, ok := ledger.Deltas(tx.Type, tx.Amount.Amount)
-		if !ok {
-			continue
-		}
-		delta := decimal.Zero
-		if include[tx.SourceID] {
-			delta = delta.Add(sourceDelta)
-		}
-		if include[tx.TargetID] {
-			delta = delta.Add(targetDelta)
-		}
-		if !delta.IsZero() {
-			movements = append(movements, movement{date: tx.Date, delta: delta})
-		}
-	}
-	netWorthAt := func(at time.Time) decimal.Decimal {
-		value := current
-		for _, m := range movements {
-			if m.date.After(at) {
-				value = value.Sub(m.delta)
-			}
-		}
-		return value
-	}
-	type point struct {
-		Date     string `json:"date"`
-		NetWorth string `json:"net_worth"`
-	}
-	points := []point{}
-	addPoint := func(at time.Time) {
-		points = append(points, point{Date: at.UTC().Format("2006-01-02"), NetWorth: netWorthAt(at).StringFixed(2)})
-	}
-	if interval == "day" {
-		cursor := time.Date(from.Year(), from.Month(), from.Day(), 23, 59, 59, 0, time.UTC)
-		end := time.Date(to.Year(), to.Month(), to.Day(), 23, 59, 59, 0, time.UTC)
-		for i := 0; !cursor.After(end) && i < 366; i++ {
-			addPoint(cursor)
-			cursor = cursor.AddDate(0, 0, 1)
-		}
-	} else {
-		cursor := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, time.UTC)
-		for i := 0; i < 120; i++ {
-			first := time.Date(cursor.Year(), cursor.Month(), 1, 0, 0, 0, 0, time.UTC)
-			if first.After(to) {
-				break
-			}
-			pointDate := monthEnd(first)
-			if pointDate.After(to) {
-				pointDate = to
-			}
-			if !pointDate.Before(from) {
-				addPoint(pointDate)
-			}
-			cursor = first.AddDate(0, 1, 0)
-		}
-	}
-	writeJSON(w, 200, map[string]any{
-		"current_net_worth": current.StringFixed(2),
-		"interval":          interval,
-		"points":            points,
-		"date_from":         from.Format(time.RFC3339),
-		"date_to":           to.Format(time.RFC3339),
+	writeJSON(w, 200, netWorthReportResponse{
+		CurrentNetWorth: current.StringFixed(2),
+		Interval:        interval,
+		Points:          points,
+		DateFrom:        from.Format(time.RFC3339),
+		DateTo:          to.Format(time.RFC3339),
 	})
 }
 
@@ -429,33 +379,14 @@ func (s *Server) monthlyReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	txs = filterTransactionsByRange(txs, from, to, hasFrom, hasTo)
-	type totals struct {
-		Income  decimal.Decimal
-		Expense decimal.Decimal
-	}
-	byMonth := make(map[string]*totals)
-	seen := make(map[string]bool, len(txs)/2)
-	for _, tx := range txs {
-		if seen[tx.PairKey()] {
-			continue
-		}
-		seen[tx.PairKey()] = true
-		month := tx.Date.UTC().Format("2006-01")
-		t, ok := byMonth[month]
-		if !ok {
-			t = &totals{}
-			byMonth[month] = t
-		}
-		switch tx.Type {
-		case domain.TxDeposit:
-			t.Income = t.Income.Add(tx.Amount.Amount)
-		case domain.TxWithdrawal:
-			t.Expense = t.Expense.Add(tx.Amount.Amount)
-		}
-	}
-	out := make(map[string]map[string]string, len(byMonth))
+	byMonth := reporting.Monthly(txs)
+	out := make(map[string]monthlyTotals, len(byMonth))
 	for month, t := range byMonth {
-		out[month] = map[string]string{"income": t.Income.StringFixed(2), "expense": t.Expense.StringFixed(2), "net": t.Income.Sub(t.Expense).StringFixed(2)}
+		out[month] = monthlyTotals{
+			Income:  t.Income.StringFixed(2),
+			Expense: t.Expense.StringFixed(2),
+			Net:     t.Income.Sub(t.Expense).StringFixed(2),
+		}
 	}
 	writeJSON(w, 200, out)
 }

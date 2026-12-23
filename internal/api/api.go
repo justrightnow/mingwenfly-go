@@ -15,6 +15,7 @@ import (
 	"github.com/justrightnow/mingwenfly-go/internal/mailbox"
 	"github.com/justrightnow/mingwenfly-go/internal/mailoauth"
 	"github.com/justrightnow/mingwenfly-go/internal/notify"
+	"github.com/justrightnow/mingwenfly-go/internal/rules"
 	"github.com/justrightnow/mingwenfly-go/internal/store"
 )
 
@@ -29,7 +30,7 @@ type Server struct {
 	version              string
 	mailKey              []byte
 	mailFetcher          mailbox.Fetcher
-	mailSyncMu           sync.Mutex
+	mailSyncMu           *sync.Mutex
 	mailOAuth            *mailoauth.Client
 	mailOAuthFrontendURL string
 }
@@ -38,8 +39,17 @@ func New(s *store.Store) *Server {
 	return &Server{
 		store: s, webhook: &notify.Webhook{}, authStore: s, uploadDir: "data/uploads", version: "dev",
 		mailFetcher: mailbox.NewIMAPFetcher(),
+		mailSyncMu:  &sync.Mutex{},
 		mailOAuth:   mailoauth.New(mailoauth.DefaultConfig("", "", "", "", "")),
 	}
+}
+
+// withStore returns a shallow Server copy bound to a scoped Store. It is used
+// by background jobs that operate on behalf of one owner.
+func (s *Server) withStore(st *store.Store) *Server {
+	clone := *s
+	clone.store = st
+	return &clone
 }
 
 // WithVersion sets the build version reported by /healthz.
@@ -121,6 +131,7 @@ func (s *Server) Router() http.Handler {
 		r.Use(authMiddleware)
 		r.Use(s.ownerMiddleware)
 		r.Get("/meta/types", s.types)
+		r.Get("/meta/rules", s.ruleSchema)
 		r.Post("/exchange-rates", s.createExchangeRate)
 		r.Get("/exchange-rates", s.listExchangeRates)
 		r.Get("/exchange-rates/convert", s.convertCurrency)
@@ -271,6 +282,10 @@ func (s *Server) types(w http.ResponseWriter, r *http.Request) {
 		"account_types":     []domain.AccountType{domain.AccountAsset, domain.AccountCash, domain.AccountExpense, domain.AccountRevenue, domain.AccountLiability, domain.AccountDebt, domain.AccountLoan, domain.AccountMortgage, domain.AccountCreditCard},
 		"transaction_types": []domain.TransactionType{domain.TxWithdrawal, domain.TxDeposit, domain.TxTransfer, domain.TxOpening, domain.TxReconciliation},
 	})
+}
+
+func (s *Server) ruleSchema(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, rules.Metadata())
 }
 
 func (s *Server) actor(r *http.Request) string {

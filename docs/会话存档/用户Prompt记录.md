@@ -663,3 +663,20 @@ Gmail OAuth 未配置：请设置 GOOGLE_OAUTH_CLIENT_ID 和 GOOGLE_OAUTH_CLIENT
 ```text
 假设明天有一个完全不了解项目、但是能力很强的工程师来接手。请评估他理解整个项目需要付出的认知成本，找出那些命名混乱、抽象过度、职责不清晰、需要大量上下文才能理解的代码，并提出简化方案。
 ```
+
+
+### 39. 简化方案逐一落实
+
+- 日期时间：2026-12-23 17:26 +0800
+- 所属会话存档：[代码库历史与架构分析](2026-12-21-代码库历史与架构分析.md)
+- 任务类型：功能开发 / 代码评审
+- 涉及模块：整体架构、Store/owner、交易、规则、报表、预算、导入、Web 前端 API、文档
+- 是否涉及代码修改：是
+- 状态：已完成
+- 关键词/标签：架构文档、ledger.Deltas、规则 schema、reconciled 修复、typed DTO、reporting、budgeting、Store.ForOwner、导入统一、csvio 适配、前端 API 拆分、交易模型抽取
+- 关联 PR/Issue：无
+- 备注：新增 `docs/architecture.md`；统一交易增量到 `ledger.Deltas`；规则字段改为 `/meta/rules` 单一来源并修复 `reconciled` 动作未持久化；报表改 typed DTO 且净资产前缀和优化；抽出 `internal/reporting` 与 `internal/budgeting`；新增 `Store.ForOwner` 并用于后台任务；旧导入接口委托新工作台、`csvio` 复用 `importer`；前端 `api.ts` 按类型域拆分并抽取交易页模型。`go test ./...`、`go vet ./...`、`cd web && npm run build` 均通过
+
+```text
+逐一落实
+```

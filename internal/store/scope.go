@@ -22,6 +22,9 @@ func OwnerFromContext(ctx context.Context) string {
 }
 
 func (s *Store) owner(ctx context.Context) string {
+	if s.scopeOwner != "" {
+		return s.scopeOwner
+	}
 	return OwnerFromContext(ctx)
 }
 

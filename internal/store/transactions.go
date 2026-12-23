@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/justrightnow/mingwenfly-go/internal/domain"
+	"github.com/justrightnow/mingwenfly-go/internal/ledger"
 	"github.com/shopspring/decimal"
 )
 
@@ -113,14 +114,10 @@ func uniquePairLines(lines []domain.Transaction) []domain.Transaction {
 
 // pairDeltas returns the balance deltas for one movement pair. sign=+1 is the
 // creation/restore direction; sign=-1 reverses an active pair (soft delete).
+// The movement semantics live in ledger.Deltas so store and API cannot drift.
 func pairDeltas(line domain.Transaction, sign int) (map[string]decimal.Decimal, bool) {
-	var sourceDelta, targetDelta decimal.Decimal
-	switch line.Type {
-	case domain.TxWithdrawal, domain.TxTransfer, domain.TxReconciliation:
-		sourceDelta, targetDelta = line.Amount.Amount.Neg(), line.Amount.Amount
-	case domain.TxDeposit, domain.TxOpening:
-		sourceDelta, targetDelta = line.Amount.Amount, line.Amount.Amount.Neg()
-	default:
+	sourceDelta, targetDelta, ok := ledger.Deltas(line.Type, line.Amount.Amount)
+	if !ok {
 		return nil, false
 	}
 	if sign < 0 {

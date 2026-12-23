@@ -8,99 +8,20 @@ import {
   type Rule,
   type RuleAction,
   type RuleChange,
+  type RuleFieldInfo,
   type RuleRunResult,
+  type RuleSchema,
   type RuleTrigger,
   type Tag,
 } from '../api';
 import { errorMessage } from '../format';
 import { Button, EmptyState, Field, Input, LoadingRows, Modal, Notice, PageHeader, Select } from '../components/ui';
 
-const FIELDS = [
-  'description',
-  'amount',
-  'category_id',
-  'budget_id',
-  'source_id',
-  'target_id',
-  'type',
-  'notes',
-  'external_id',
-  'currency',
-  'date',
-  'cleared',
-  'reconciled',
-  'tag_ids',
-];
+const emptySchema: RuleSchema = { fields: [], operators: [], action_fields: [] };
 
-const OPERATORS = [
-  'equals',
-  'not_equals',
-  'contains',
-  'not_contains',
-  'starts_with',
-  'ends_with',
-  'regex',
-  'greater_than',
-  'less_than',
-  'greater_or_equal',
-  'less_or_equal',
-  'before',
-  'after',
-  'is_empty',
-  'is_not_empty',
-];
-
-const ACTION_FIELDS = [
-  'category_id',
-  'budget_id',
-  'description',
-  'notes',
-  'tag_id',
-  'add_tag',
-  'remove_tag',
-  'cleared',
-  'reconciled',
-  'stop_processing',
-];
-
-const fieldLabels: Record<string, string> = {
-  description: '描述',
-  amount: '金额',
-  category_id: '分类',
-  budget_id: '预算',
-  source_id: '来源账户',
-  target_id: '目标账户',
-  type: '交易类型',
-  notes: '备注',
-  external_id: '外部 ID',
-  currency: '币种',
-  date: '日期',
-  cleared: '已清账',
-  reconciled: '已对账',
-  tag_ids: '标签',
-  tag_id: '标签',
-  add_tag: '添加标签',
-  remove_tag: '移除标签',
-  stop_processing: '停止后续规则',
-};
-
-const operatorLabels: Record<string, string> = {
-  equals: '等于',
-  not_equals: '不等于',
-  contains: '包含',
-  not_contains: '不包含',
-  starts_with: '开头是',
-  ends_with: '结尾是',
-  regex: '正则匹配',
-  greater_than: '大于',
-  less_than: '小于',
-  greater_or_equal: '大于等于',
-  less_or_equal: '小于等于',
-  before: '早于',
-  after: '晚于',
-  is_empty: '为空',
-  is_not_empty: '不为空',
-};
+function labelsFrom(items: RuleFieldInfo[]): Record<string, string> {
+  return Object.fromEntries(items.map((item) => [item.key, item.label]));
+}
 
 const txTypeOptions = [
   { value: 'withdrawal', label: '支出' },
@@ -194,14 +115,18 @@ function ruleActions(rule: Rule): RuleAction[] {
   return rule.action_field ? [{ field: rule.action_field, value: rule.action_value }] : [];
 }
 
-function triggerText(trigger: RuleTrigger): string {
+function triggerText(
+  trigger: RuleTrigger,
+  fieldLabels: Record<string, string>,
+  operatorLabels: Record<string, string>,
+): string {
   const field = fieldLabels[trigger.field] ?? trigger.field;
   const op = operatorLabels[trigger.operator] ?? trigger.operator;
   if (trigger.operator === 'is_empty' || trigger.operator === 'is_not_empty') return `${field} ${op}`;
   return `${field} ${op} ${trigger.value}`;
 }
 
-function actionText(action: RuleAction): string {
+function actionText(action: RuleAction, fieldLabels: Record<string, string>): string {
   const field = fieldLabels[action.field] ?? action.field;
   if (action.field === 'stop_processing') return field;
   return `${field} = ${action.value}`;
@@ -313,6 +238,7 @@ export function RulesPage() {
   const [budgets, setBudgets] = useState<BudgetUsage[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [schema, setSchema] = useState<RuleSchema>(emptySchema);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -335,18 +261,20 @@ export function RulesPage() {
     setLoading(true);
     setError('');
     try {
-      const [ruleList, cats, budgetList, tagList, acc] = await Promise.all([
+      const [ruleList, cats, budgetList, tagList, acc, ruleSchema] = await Promise.all([
         api.rules(),
         api.categories(),
         api.budgets(),
         api.tags(),
         api.accounts(),
+        api.ruleSchema(),
       ]);
       setRules(ruleList);
       setCategories(cats);
       setBudgets(budgetList);
       setTags(tagList);
       setAccounts(acc);
+      setSchema(ruleSchema);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -361,6 +289,11 @@ export function RulesPage() {
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
   const budgetMap = useMemo(() => new Map(budgets.map((b) => [b.id, b.name])), [budgets]);
   const tagMap = useMemo(() => new Map(tags.map((t) => [t.id, t.name])), [tags]);
+  const fieldLabels = useMemo(
+    () => labelsFrom([...schema.fields, ...schema.action_fields]),
+    [schema],
+  );
+  const operatorLabels = useMemo(() => labelsFrom(schema.operators), [schema]);
 
   function openCreate() {
     setEditing(null);
@@ -649,7 +582,7 @@ export function RulesPage() {
                         <div className="tag-list">
                           {triggers.map((t, i) => (
                             <span className="badge" key={i}>
-                              {triggerText(t)}
+                              {triggerText(t, fieldLabels, operatorLabels)}
                             </span>
                           ))}
                         </div>
@@ -658,7 +591,7 @@ export function RulesPage() {
                         <div className="tag-list">
                           {actions.map((a, i) => (
                             <span className="badge badge--tx-transfer" key={i}>
-                              {actionText(a)}
+                              {actionText(a, fieldLabels)}
                             </span>
                           ))}
                         </div>
@@ -791,16 +724,16 @@ export function RulesPage() {
                   value={trigger.field}
                   onChange={(e) => updateTrigger(index, { field: e.target.value, value: '' })}
                 >
-                  {FIELDS.map((field) => (
-                    <option key={field} value={field}>
-                      {fieldLabels[field] ?? field}
+                  {schema.fields.map((field) => (
+                    <option key={field.key} value={field.key}>
+                      {field.label}
                     </option>
                   ))}
                 </Select>
                 <Select value={trigger.operator} onChange={(e) => updateTrigger(index, { operator: e.target.value })}>
-                  {OPERATORS.map((op) => (
-                    <option key={op} value={op}>
-                      {operatorLabels[op] ?? op}
+                  {schema.operators.map((op) => (
+                    <option key={op.key} value={op.key}>
+                      {op.label}
                     </option>
                   ))}
                 </Select>
@@ -851,9 +784,9 @@ export function RulesPage() {
                   value={action.field}
                   onChange={(e) => updateAction(index, { field: e.target.value, value: '' })}
                 >
-                  {ACTION_FIELDS.map((field) => (
-                    <option key={field} value={field}>
-                      {fieldLabels[field] ?? field}
+                  {schema.action_fields.map((field) => (
+                    <option key={field.key} value={field.key}>
+                      {field.label}
                     </option>
                   ))}
                 </Select>

@@ -4,6 +4,7 @@ Base path: `/api/v1`
 
 - `GET /healthz` — health check returning `status` and running `version`
 - `GET /meta/types` — supported account and transaction types
+- `GET /meta/rules` — canonical rule trigger fields, operators and action fields (used by the web rule editor)
 - `POST /accounts` — create account
 - `GET /accounts` — list accounts
 - `GET /accounts/{id}`, `PUT /accounts/{id}` — account detail and update
@@ -24,7 +25,7 @@ Base path: `/api/v1`
 - `GET /transactions/deleted`, `POST /transactions/{id}/restore`
 - `POST /accounts/{id}/balance` — signed manual balance adjustment
 - `POST /transfers` — account-to-account transfer with insufficient-funds check
-- `POST /transactions/import` — import CSV rows; flexible/Firefly-style headers, resolves accounts/categories/tags by id or name, creates missing categories/tags, skips duplicates by default (`allow_duplicates=true` to override), returns import summary
+- `POST /transactions/import` — legacy adapter for the import workbench: imports CSV rows, resolves accounts/categories/tags by id or name, creates missing categories/tags, skips duplicates by default (`allow_duplicates=true` to override), returns import summary
 - `GET/POST /mail/accounts`, `PUT/DELETE /mail/accounts/{id}` — manage IMAP mailbox accounts (password/app-password or Gmail/Outlook OAuth)
 - `POST /mail/accounts/{id}/sync` — sync one mailbox now (`?full=1` re-fetches history); `GET /mail/messages`, `GET /mail/messages/{id}` — synchronized bill emails and CSV/TSV attachments
 - `POST /mail/attachments/{id}/preview`, `POST /mail/attachments/{id}/import` — preview and import a mailbox attachment through the import workbench

@@ -31,6 +31,9 @@ func Handler() http.Handler {
 			"/api/v1/auth/tokens": map[string]any{
 				"post": operation("CreateToken", "Create a named API token", "object"),
 			},
+			"/api/v1/meta/rules": map[string]any{
+				"get": operation("GetRuleSchema", "List canonical rule trigger fields, operators and action fields", "object"),
+			},
 			"/api/v1/accounts": map[string]any{
 				"get":  operation("ListAccounts", "List ledger accounts", "array"),
 				"post": operation("CreateAccount", "Create a ledger account", "object"),
@@ -45,7 +48,7 @@ func Handler() http.Handler {
 			"/api/v1/transactions/import": map[string]any{
 				"post": map[string]any{
 					"summary":     "ImportTransactionsCSV",
-					"description": "Import CSV rows with flexible headers; resolves accounts/categories/tags by id or name, skips duplicates unless allow_duplicates=true, returns import summary",
+					"description": "Legacy adapter for the import workbench: imports CSV rows with flexible headers, resolves accounts/categories/tags by id or name, skips duplicates unless allow_duplicates=true, returns import summary",
 					"responses":   map[string]any{"201": map[string]any{"description": "Created"}},
 				},
 			},

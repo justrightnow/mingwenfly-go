@@ -359,8 +359,8 @@ func (s *Server) runDueRecurrencesOnce(ctx context.Context, asOf time.Time) int 
 		if ctx.Err() != nil {
 			return total
 		}
-		ownerCtx := store.WithOwner(ctx, owner)
-		_, failures, executed := s.runDueRecurrenceList(ownerCtx, "system", byOwner[owner], asOf)
+		ownerServer := s.withStore(s.store.ForOwner(owner))
+		_, failures, executed := ownerServer.runDueRecurrenceList(ctx, "system", byOwner[owner], asOf)
 		total += executed
 		for _, failure := range failures {
 			log.Printf("recurrence runner: owner=%q recurrence=%v error=%v", owner, failure["name"], failure["error"])
